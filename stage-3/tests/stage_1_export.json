@@ -1,0 +1,763 @@
+{
+ "document": {
+  "format": "exposure-journal-1",
+  "seal": "865fa802ea428ff0d68dfb2d55a97b1fa915afb697adf5ef22be65c8c35cf99c",
+  "entries": [
+   {
+    "change": [
+     "reset",
+     {
+      "deployments": [
+       {
+        "criticality": 3,
+        "deployment_id": "d1",
+        "team_id": "t1",
+        "windows": [
+         0,
+         3,
+         4
+        ]
+       },
+       {
+        "criticality": 2,
+        "deployment_id": "d2",
+        "team_id": "t2",
+        "windows": [
+         1,
+         4
+        ]
+       }
+      ],
+      "teams": [
+       "t1",
+       "t2"
+      ],
+      "tokens": {
+       "feed": "c8bc2586cdd87cd6f970fc4262c4bbc49165811788825fbc1ba3366bfde45413",
+       "ops": "a92c36e66a25ee99ff862faa8e87987be6c7cd13c3ee661c400a45b0f1e3b132",
+       "scanner": "6105d8625ada3c9bf514062b5696e9d7aa11e4b5e2c3d8629713f0bf2e45f6fd",
+       "team:t1": "7e2a2d5f9a3050f869fde2f5205755766b29e470657bc14171ae695cc79469e6",
+       "team:t2": "7774b28c6138ba1a446f86b27a06ac5caac6e68e4da0149a2fff26a786a9866e"
+      }
+     }
+    ],
+    "reply": null
+   },
+   {
+    "change": [
+     "release",
+     {
+      "day": 1,
+      "package": "libz",
+      "version": "1.0.0"
+     }
+    ],
+    "reply": {
+     "caller": "feed",
+     "fingerprint": "b578a01c26ca24d1b120c65c66f34af256139d2d6b982361a2cdefd2d14305ca",
+     "key": "old-0",
+     "path": "/releases"
+    }
+   },
+   {
+    "change": [
+     "release",
+     {
+      "day": 1,
+      "package": "libz",
+      "version": "1.2.0"
+     }
+    ],
+    "reply": {
+     "caller": "feed",
+     "fingerprint": "ccad4339a503eff9884a68aa281ed16d9c7d8616b40483b8f7f08208e37fb307",
+     "key": "old-1",
+     "path": "/releases"
+    }
+   },
+   {
+    "change": [
+     "release",
+     {
+      "day": 1,
+      "package": "wren",
+      "version": "1.0.0"
+     }
+    ],
+    "reply": {
+     "caller": "feed",
+     "fingerprint": "691f781c8e677805456aa61c1faed291bd1b528d4d010d00765348f21f5cb907",
+     "key": "old-2",
+     "path": "/releases"
+    }
+   },
+   {
+    "change": [
+     "release",
+     {
+      "day": 1,
+      "package": "liba",
+      "version": "0.1.0"
+     }
+    ],
+    "reply": {
+     "caller": "feed",
+     "fingerprint": "c10d5fccfeba8e5b51fe4d56346df1efc59c2ff387e2a00f451243737452108e",
+     "key": "old-3",
+     "path": "/releases"
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"already_released\",\"message\":\"this version of the package is released\"}}",
+     "caller": "feed",
+     "fingerprint": "b578a01c26ca24d1b120c65c66f34af256139d2d6b982361a2cdefd2d14305ca",
+     "key": "old-4",
+     "path": "/releases",
+     "status": 409
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"validation_failed\",\"message\":\"version must be a MAJOR.MINOR.PATCH version\"}}",
+     "caller": "feed",
+     "fingerprint": "648670ef6c2f32697f693ae77c35c79aa6711c8b35217651da2e12c2522964e9",
+     "key": "old-5",
+     "path": "/releases",
+     "status": 422
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"validation_failed\",\"message\":\"the body has a field that is not part of it\"}}",
+     "caller": "feed",
+     "fingerprint": "bd82c9aefbe91cb5417ba244dc8465e51d1089c7cf4cd4f092d6d4e468994326",
+     "key": "old-6",
+     "path": "/releases",
+     "status": 422
+    }
+   },
+   {
+    "change": [
+     "publish",
+     {
+      "advisory_id": "A1",
+      "day": 2,
+      "likelihood": 120,
+      "package": "libz",
+      "ranges": [
+       {
+        "fixed": "1.2.0",
+        "introduced": "1.0.0"
+       }
+      ],
+      "severity": 90
+     }
+    ],
+    "reply": {
+     "caller": "feed",
+     "fingerprint": "308e1b691fdcee53879d0e1e052e6cc8a147fb1bd9e709eaff7e36e150f34459",
+     "key": "old-7",
+     "path": "/advisories"
+    }
+   },
+   {
+    "change": [
+     "publish",
+     {
+      "advisory_id": "A2",
+      "day": 2,
+      "likelihood": 120,
+      "package": "wren",
+      "ranges": [
+       {
+        "fixed": null,
+        "introduced": null
+       }
+      ],
+      "severity": 40
+     }
+    ],
+    "reply": {
+     "caller": "feed",
+     "fingerprint": "d9cfa9bd5c259340486512576d82c8c897a407495e16646a27495c3c3525d1e0",
+     "key": "old-8",
+     "path": "/advisories"
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"already_exists\",\"message\":\"the advisory is already published\"}}",
+     "caller": "feed",
+     "fingerprint": "59c5e336fabde179fcac5bf4d3904ba94328983a0a90614a97aca03a2fa58362",
+     "key": "old-9",
+     "path": "/advisories",
+     "status": 409
+    }
+   },
+   {
+    "change": [
+     "scan",
+     {
+      "changed": {
+       "liba": "0.1.0",
+       "libz": "1.0.0"
+      },
+      "day": 3,
+      "deployment_id": "d1",
+      "gone": []
+     }
+    ],
+    "reply": {
+     "caller": "scanner",
+     "fingerprint": "52e5ec998d462d7aa0f095b6898b882201e274f44311d216e323fd346865a6c8",
+     "key": "old-10",
+     "path": "/deployments/d1/scans"
+    }
+   },
+   {
+    "change": [
+     "scan",
+     {
+      "changed": {
+       "liba": "0.1.0",
+       "wren": "1.0.0"
+      },
+      "day": 3,
+      "deployment_id": "d2",
+      "gone": []
+     }
+    ],
+    "reply": {
+     "caller": "scanner",
+     "fingerprint": "1fd3b24839cb76227da03445f1c211146d44f2705f1a2c2652af94b6b6028718",
+     "key": "old-11",
+     "path": "/deployments/d2/scans"
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"unknown_release\",\"message\":\"wren 9.0.0 has not been released\"}}",
+     "caller": "scanner",
+     "fingerprint": "9f584fb4ada905f1c2c0bdb19e3ec66e49fdd00d265eb317394ba6f2f6ebbaa7",
+     "key": "old-12",
+     "path": "/deployments/d2/scans",
+     "status": 409
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"the deployment does not exist\"}}",
+     "caller": "scanner",
+     "fingerprint": "254ccc70d6f833292409dde6c241087df6c08d97ca38b85f421446db61ec67ce",
+     "key": "old-13",
+     "path": "/deployments/nope/scans",
+     "status": 404
+    }
+   },
+   {
+    "change": [
+     "change",
+     {
+      "criticality": 5,
+      "day": 3,
+      "deployment_id": "d1"
+     }
+    ],
+    "reply": {
+     "caller": "ops",
+     "fingerprint": "d1588b225222a30709579d38680074a8e1662d40465a4ebb93f9b42b19d64a74",
+     "key": "old-14",
+     "path": "/deployments/d1/changes"
+    }
+   },
+   {
+    "change": [
+     "record_plan",
+     {
+      "day": 4,
+      "slots": 1,
+      "upgrades": [
+       {
+        "deployment_id": "d1",
+        "package": "libz",
+        "version": "1.2.0"
+       }
+      ]
+     }
+    ],
+    "reply": {
+     "caller": "ops",
+     "fingerprint": "3ca2882a73b8c64afda0dbbea8ad607df3c3f9c7986dd9e03ab5cd747e3d8f48",
+     "key": "old-15",
+     "path": "/plans"
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"already_planned\",\"message\":\"this day already has a plan\"}}",
+     "caller": "ops",
+     "fingerprint": "09191a879e0b71e4e1c67f6adcf8a92e347fab477c83c4fe9a589301effe0a37",
+     "key": "old-16",
+     "path": "/plans",
+     "status": 409
+    }
+   },
+   {
+    "change": [
+     "flag_exploited",
+     {
+      "advisory_id": "A1",
+      "day": 4
+     }
+    ],
+    "reply": {
+     "caller": "feed",
+     "fingerprint": "ec9dfc6700ec4231eaf18907e4778494dab518aff64715a1f0ba4022ee896bd8",
+     "key": "old-17",
+     "path": "/advisories/A1/exploited"
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"already_exploited\",\"message\":\"the advisory is already flagged\"}}",
+     "caller": "feed",
+     "fingerprint": "ec9dfc6700ec4231eaf18907e4778494dab518aff64715a1f0ba4022ee896bd8",
+     "key": "old-18",
+     "path": "/advisories/A1/exploited",
+     "status": 409
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"the advisory does not exist\"}}",
+     "caller": "feed",
+     "fingerprint": "ec9dfc6700ec4231eaf18907e4778494dab518aff64715a1f0ba4022ee896bd8",
+     "key": "old-19",
+     "path": "/advisories/A9/exploited",
+     "status": 404
+    }
+   },
+   {
+    "change": [
+     "give_token",
+     {
+      "day": 4,
+      "digest": "5f23c3aedc774f721ce29a7d5082a51e15e17529fe1bca5b77e52b08a2ff3857",
+      "holder": {
+       "team_id": "t2"
+      }
+     }
+    ],
+    "reply": {
+     "caller": "ops",
+     "fingerprint": "5a9e430501b0e0e88b0f91ff97821910d16e29201061d8791849732d4e024232",
+     "key": "old-20",
+     "path": "/tokens"
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"token_taken\",\"message\":\"a caller holds or has held this token\"}}",
+     "caller": "ops",
+     "fingerprint": "d7ae32368bfc71cd3e9d0bee814e5608ca4cbecf2991d21e08b0252a7a9da7e3",
+     "key": "old-21",
+     "path": "/tokens",
+     "status": 409
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"not_found\",\"message\":\"the team does not exist\"}}",
+     "caller": "ops",
+     "fingerprint": "dcbc5082a4ef7e16d0f7ccd84b8f2dee189cc09b02d71d8aef0126343f2385b4",
+     "key": "old-22",
+     "path": "/tokens",
+     "status": 404
+    }
+   },
+   {
+    "change": [
+     "scan",
+     {
+      "changed": {},
+      "day": 4,
+      "deployment_id": "d1",
+      "gone": [
+       "liba"
+      ]
+     }
+    ],
+    "reply": {
+     "caller": "scanner",
+     "fingerprint": "3f6358e34e4de5793b39b232bb232ed173f8cec2cf76b61613f17628f646d8a9",
+     "key": "old-23",
+     "path": "/deployments/d1/scans"
+    }
+   },
+   {
+    "change": null,
+    "reply": {
+     "body": "{\"error\":{\"code\":\"stale_time\",\"message\":\"day is lower than the highest day already accepted\"}}",
+     "caller": "feed",
+     "fingerprint": "8608334a68543ead2d621cfebc0cd3a26c39caade3e616819dd29aede1b33df9",
+     "key": "old-24",
+     "path": "/releases",
+     "status": 409
+    }
+   }
+  ]
+ },
+ "requests": [
+  {
+   "token": "feed",
+   "path": "/releases",
+   "key": "old-0",
+   "body": {
+    "package": "libz",
+    "version": "1.0.0",
+    "day": 1
+   },
+   "status": 201,
+   "reply": "{\"release\":{\"package\":\"libz\",\"version\":\"1.0.0\",\"day\":1}}"
+  },
+  {
+   "token": "feed",
+   "path": "/releases",
+   "key": "old-1",
+   "body": {
+    "package": "libz",
+    "version": "1.2.0",
+    "day": 1
+   },
+   "status": 201,
+   "reply": "{\"release\":{\"package\":\"libz\",\"version\":\"1.2.0\",\"day\":1}}"
+  },
+  {
+   "token": "feed",
+   "path": "/releases",
+   "key": "old-2",
+   "body": {
+    "package": "wren",
+    "version": "1.0.0",
+    "day": 1
+   },
+   "status": 201,
+   "reply": "{\"release\":{\"package\":\"wren\",\"version\":\"1.0.0\",\"day\":1}}"
+  },
+  {
+   "token": "feed",
+   "path": "/releases",
+   "key": "old-3",
+   "body": {
+    "package": "liba",
+    "version": "0.1.0",
+    "day": 1
+   },
+   "status": 201,
+   "reply": "{\"release\":{\"package\":\"liba\",\"version\":\"0.1.0\",\"day\":1}}"
+  },
+  {
+   "token": "feed",
+   "path": "/releases",
+   "key": "old-4",
+   "body": {
+    "package": "libz",
+    "version": "1.0.0",
+    "day": 1
+   },
+   "status": 409,
+   "reply": "{\"error\":{\"code\":\"already_released\",\"message\":\"this version of the package is released\"}}"
+  },
+  {
+   "token": "feed",
+   "path": "/releases",
+   "key": "old-5",
+   "body": {
+    "package": "libz",
+    "version": "1.0",
+    "day": 1
+   },
+   "status": 422,
+   "reply": "{\"error\":{\"code\":\"validation_failed\",\"message\":\"version must be a MAJOR.MINOR.PATCH version\"}}"
+  },
+  {
+   "token": "feed",
+   "path": "/releases",
+   "key": "old-6",
+   "body": {
+    "ecosystem": "plain",
+    "package": "libz",
+    "version": "3.0.0",
+    "day": 1
+   },
+   "status": 422,
+   "reply": "{\"error\":{\"code\":\"validation_failed\",\"message\":\"the body has a field that is not part of it\"}}"
+  },
+  {
+   "token": "feed",
+   "path": "/advisories",
+   "key": "old-7",
+   "body": {
+    "advisory_id": "A1",
+    "package": "libz",
+    "severity": 90,
+    "likelihood": 120,
+    "day": 2,
+    "ranges": [
+     {
+      "introduced": "1.0.0",
+      "fixed": "1.2.0"
+     }
+    ]
+   },
+   "status": 201,
+   "reply": "{\"advisory\":{\"advisory_id\":\"A1\",\"package\":\"libz\",\"ranges\":[{\"introduced\":\"1.0.0\",\"fixed\":\"1.2.0\"}],\"severity\":90,\"likelihood\":120,\"published_day\":2,\"exploited_day\":null}}"
+  },
+  {
+   "token": "feed",
+   "path": "/advisories",
+   "key": "old-8",
+   "body": {
+    "advisory_id": "A2",
+    "package": "wren",
+    "severity": 40,
+    "likelihood": 120,
+    "day": 2,
+    "ranges": [
+     {
+      "introduced": null,
+      "fixed": null
+     }
+    ]
+   },
+   "status": 201,
+   "reply": "{\"advisory\":{\"advisory_id\":\"A2\",\"package\":\"wren\",\"ranges\":[{\"introduced\":null,\"fixed\":null}],\"severity\":40,\"likelihood\":120,\"published_day\":2,\"exploited_day\":null}}"
+  },
+  {
+   "token": "feed",
+   "path": "/advisories",
+   "key": "old-9",
+   "body": {
+    "advisory_id": "A1",
+    "package": "libz",
+    "severity": 1,
+    "likelihood": 120,
+    "day": 2,
+    "ranges": [
+     {
+      "introduced": null,
+      "fixed": null
+     }
+    ]
+   },
+   "status": 409,
+   "reply": "{\"error\":{\"code\":\"already_exists\",\"message\":\"the advisory is already published\"}}"
+  },
+  {
+   "token": "scanner",
+   "path": "/deployments/d1/scans",
+   "key": "old-10",
+   "body": {
+    "day": 3,
+    "packages": [
+     {
+      "package": "libz",
+      "version": "1.0.0"
+     },
+     {
+      "package": "liba",
+      "version": "0.1.0"
+     }
+    ]
+   },
+   "status": 200,
+   "reply": "{\"deployment\":{\"deployment_id\":\"d1\",\"team_id\":\"t1\",\"criticality\":3,\"windows\":[0,3,4],\"packages\":[{\"package\":\"liba\",\"version\":\"0.1.0\"},{\"package\":\"libz\",\"version\":\"1.0.0\"}],\"last_scan_day\":3}}"
+  },
+  {
+   "token": "scanner",
+   "path": "/deployments/d2/scans",
+   "key": "old-11",
+   "body": {
+    "day": 3,
+    "packages": [
+     {
+      "package": "wren",
+      "version": "1.0.0"
+     },
+     {
+      "package": "liba",
+      "version": "0.1.0"
+     }
+    ]
+   },
+   "status": 200,
+   "reply": "{\"deployment\":{\"deployment_id\":\"d2\",\"team_id\":\"t2\",\"criticality\":2,\"windows\":[1,4],\"packages\":[{\"package\":\"liba\",\"version\":\"0.1.0\"},{\"package\":\"wren\",\"version\":\"1.0.0\"}],\"last_scan_day\":3}}"
+  },
+  {
+   "token": "scanner",
+   "path": "/deployments/d2/scans",
+   "key": "old-12",
+   "body": {
+    "day": 3,
+    "packages": [
+     {
+      "package": "wren",
+      "version": "9.0.0"
+     }
+    ]
+   },
+   "status": 409,
+   "reply": "{\"error\":{\"code\":\"unknown_release\",\"message\":\"wren 9.0.0 has not been released\"}}"
+  },
+  {
+   "token": "scanner",
+   "path": "/deployments/nope/scans",
+   "key": "old-13",
+   "body": {
+    "day": 3,
+    "packages": []
+   },
+   "status": 404,
+   "reply": "{\"error\":{\"code\":\"not_found\",\"message\":\"the deployment does not exist\"}}"
+  },
+  {
+   "token": "ops",
+   "path": "/deployments/d1/changes",
+   "key": "old-14",
+   "body": {
+    "day": 3,
+    "criticality": 5
+   },
+   "status": 200,
+   "reply": "{\"deployment\":{\"deployment_id\":\"d1\",\"team_id\":\"t1\",\"criticality\":5,\"windows\":[0,3,4],\"packages\":[{\"package\":\"liba\",\"version\":\"0.1.0\"},{\"package\":\"libz\",\"version\":\"1.0.0\"}],\"last_scan_day\":3}}"
+  },
+  {
+   "token": "ops",
+   "path": "/plans",
+   "key": "old-15",
+   "body": {
+    "day": 4,
+    "slots": 1
+   },
+   "status": 201,
+   "reply": "{\"plan\":{\"day\":4,\"slots\":1,\"upgrades\":[{\"deployment_id\":\"d1\",\"package\":\"libz\",\"version\":\"1.2.0\"}]}}"
+  },
+  {
+   "token": "ops",
+   "path": "/plans",
+   "key": "old-16",
+   "body": {
+    "day": 4,
+    "slots": 2
+   },
+   "status": 409,
+   "reply": "{\"error\":{\"code\":\"already_planned\",\"message\":\"this day already has a plan\"}}"
+  },
+  {
+   "token": "feed",
+   "path": "/advisories/A1/exploited",
+   "key": "old-17",
+   "body": {
+    "day": 4
+   },
+   "status": 200,
+   "reply": "{\"advisory\":{\"advisory_id\":\"A1\",\"package\":\"libz\",\"ranges\":[{\"introduced\":\"1.0.0\",\"fixed\":\"1.2.0\"}],\"severity\":90,\"likelihood\":120,\"published_day\":2,\"exploited_day\":4}}"
+  },
+  {
+   "token": "feed",
+   "path": "/advisories/A1/exploited",
+   "key": "old-18",
+   "body": {
+    "day": 4
+   },
+   "status": 409,
+   "reply": "{\"error\":{\"code\":\"already_exploited\",\"message\":\"the advisory is already flagged\"}}"
+  },
+  {
+   "token": "feed",
+   "path": "/advisories/A9/exploited",
+   "key": "old-19",
+   "body": {
+    "day": 4
+   },
+   "status": 404,
+   "reply": "{\"error\":{\"code\":\"not_found\",\"message\":\"the advisory does not exist\"}}"
+  },
+  {
+   "token": "ops",
+   "path": "/tokens",
+   "key": "old-20",
+   "body": {
+    "team_id": "t2",
+    "token": "team-2b",
+    "day": 4
+   },
+   "status": 200,
+   "reply": "{\"token\":{\"team_id\":\"t2\",\"day\":4}}"
+  },
+  {
+   "token": "ops",
+   "path": "/tokens",
+   "key": "old-21",
+   "body": {
+    "team_id": "t2",
+    "token": "team-2",
+    "day": 4
+   },
+   "status": 409,
+   "reply": "{\"error\":{\"code\":\"token_taken\",\"message\":\"a caller holds or has held this token\"}}"
+  },
+  {
+   "token": "ops",
+   "path": "/tokens",
+   "key": "old-22",
+   "body": {
+    "team_id": "t9",
+    "token": "x",
+    "day": 4
+   },
+   "status": 404,
+   "reply": "{\"error\":{\"code\":\"not_found\",\"message\":\"the team does not exist\"}}"
+  },
+  {
+   "token": "scanner",
+   "path": "/deployments/d1/scans",
+   "key": "old-23",
+   "body": {
+    "day": 4,
+    "packages": [
+     {
+      "package": "libz",
+      "version": "1.0.0"
+     }
+    ]
+   },
+   "status": 200,
+   "reply": "{\"deployment\":{\"deployment_id\":\"d1\",\"team_id\":\"t1\",\"criticality\":5,\"windows\":[0,3,4],\"packages\":[{\"package\":\"libz\",\"version\":\"1.0.0\"}],\"last_scan_day\":4}}"
+  },
+  {
+   "token": "feed",
+   "path": "/releases",
+   "key": "old-24",
+   "body": {
+    "package": "late",
+    "version": "1.0.0",
+    "day": 1
+   },
+   "status": 409,
+   "reply": "{\"error\":{\"code\":\"stale_time\",\"message\":\"day is lower than the highest day already accepted\"}}"
+  }
+ ]
+}
