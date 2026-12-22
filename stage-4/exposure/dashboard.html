@@ -314,8 +314,9 @@ function row(exposure, day) {
   const made = part("div", `row ${state}`, "", testid);
   const due = part("span", "due", "");
   const left = BigInt(exposure.fix_by) - BigInt(day);
+  const note = exposure.accepted_until == null ? inDays(left) : `accepted through day ${exposure.accepted_until}`;
   due.append(part("span", "", exposure.fix_by, `${testid}-due`),
-             part("small", left < 0n ? "late" : "", inDays(left)));
+             part("small", exposure.overdue ? "late" : "", note));
   made.append(
     part("span", "deployment", exposure.deployment_id),
     part("span", "advisory", exposure.advisory_id),

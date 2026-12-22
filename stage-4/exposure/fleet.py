@@ -250,15 +250,14 @@ class Snapshot:
                 return intervals[i - 1][1]
         return None
 
-    def tally(self, day, common, epoch, known):
+    def tally(self, day, common, indexes, epoch, known):
         """Risk per unit of criticality only changes at exploitation or overdue boundaries
         within one snapshot. Also share a tally across identical exposure sets in this read.
         """
         if (self._tally is None or not self._tally[0] <= day < self._tally[1]
                 or self._tally[-1] != epoch):
             active = self.active()
-            # Pair acceptances are deployment specific; never borrow another team's zeroes.
-            tally = None if self.acceptances else common.get(active)
+            tally = common.get(active)
             if tally is None:
                 first, stop = 0, float("inf")
                 overdue = exploited = risk = 0
@@ -273,8 +272,6 @@ class Snapshot:
                             first = max(first, when)
                         else:
                             stop = min(stop, when)
-                    if self.acceptances and self.accepted_until(advisory.id, day) is not None:
-                        continue
                     if day > exposure.fix_by:
                         overdue += 1
                         weight *= OVERDUE_FACTOR
@@ -282,13 +279,28 @@ class Snapshot:
                     else:
                         stop = min(stop, exposure.fix_by + 1)
                     risk += weight
-                if self.acceptances:
-                    first, stop = day, day + 1
-                tally = first, stop, len(active), overdue, exploited, risk, epoch
-                if not self.acceptances:
-                    common[active] = tally
+                tally = common[active] = first, stop, len(active), overdue, exploited, risk, epoch
             self._tally = tally
         _, _, count, overdue, exploited, risk, _ = self._tally
+        if self.acceptances and count:
+            # Keep shared tallies acceptance-free. Subtract only the risk and overdue
+            # contributions of this deployment's covered pairs. Sharing this index for
+            # one request avoids storing a second copy of every historical exposure.
+            active = self.active()
+            held = indexes.get(active)
+            if held is None:
+                held = indexes[active] = {e.advisory.id: e for e in active}
+            for advisory_id in self.acceptances:
+                e = held.get(advisory_id)
+                if e is None or self.accepted_until(advisory_id, day) is None:
+                    continue
+                weight = e.advisory.severity
+                if e.advisory.exploited_at(day, known):
+                    weight *= EXPLOITED_FACTOR
+                if day > e.fix_by:
+                    weight *= OVERDUE_FACTOR
+                    overdue -= 1
+                risk -= weight
         return count, overdue, exploited, risk * self.criticality
 
 
@@ -587,10 +599,10 @@ class Fleet:
             known = self.day
         epoch = bisect_right(self._flags, known)
         totals = [0, 0, 0, 0]
-        common = {}
+        common, indexes = {}, {}
         for deployment in self.deployments.values():
             view = deployment.at(day, known)
-            for i, value in enumerate(view.tally(day, common, epoch, known)):
+            for i, value in enumerate(view.tally(day, common, indexes, epoch, known)):
                 totals[i] += value
         open_exposures, overdue, exploited, risk = totals
         return {"day": day, "open_exposures": open_exposures, "overdue": overdue,

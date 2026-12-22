@@ -37,6 +37,25 @@ class Acceptances(GraphCase):
         self.assertEqual(self.get("/exposures?as_of=7", "team-1")["exposures"], [])
         self.assertEqual(self.get("/summary?as_of=16")["risk"], 5 * 950 * 5 + 3 * 950)
 
+    def test_shared_base_risk_is_adjusted_only_for_the_right_pair_and_day(self):
+        self.release("p", "1.0.0")
+        for advisory in ("A", "B"):
+            self.publish(advisory, "p", None, None, 90)
+        for d in ("d1", "d2"):
+            self.scan(d, 0, p="1.0.0")
+        self.accept(0, 10, "A", "d1")
+        self.accept(0, 11, "B", "d2")
+        self.plan(9, 0)
+        self.assertEqual(self.get("/summary")["risk"], 8 * 90 * 5)
+        self.post("/advisories/A/exploited", {"day": 10, "since": 4}, "feed")
+        self.plan(12, 0)
+        for day, known, risk, overdue, flagged in ((9, 9, 3600, 2, 0), (9, 10, 23850, 2, 2),
+                                                    (11, 11, 37350, 3, 2), (12, 12, 39600, 4, 2),
+                                                    (10, 10, 23850, 2, 2), (9, 9, 3600, 2, 0)):
+            self.assertEqual(self.get(f"/summary?as_of={day}&known={known}"), {
+                "day": day, "open_exposures": 4, "overdue": overdue, "exploited_open": flagged,
+                "risk": risk})
+
     def test_scope_order_and_refusal_retry(self):
         self.refused(self.accept(0, 3, token="feed"), 403, "forbidden")
         self.refused(self.accept(2, 1, deployment="unknown"), 422, "validation_failed")

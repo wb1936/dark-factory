@@ -102,25 +102,32 @@ class Catalog:
 
 class Inventory:
     """Shared by deployments with the same choices, regardless of advisory deadlines."""
-    def __init__(self, catalog, packages, starts, accepted):
+    def __init__(self, catalog, packages, starts, overrides=None):
         self.catalog = catalog
-        self.accepted = accepted
         self.stay, self.domains, self.goals = {}, {}, {}
         for p, release in zip(packages, starts):
             here = self.stay[p] = catalog.bit[release]
             newer = catalog.available[p] & -(here << 1)
             self.domains[p] = newer | here
             if newer and release.affecting:
-                # To close at least one, move outside the intersection of the open advisories.
-                all_still_open = newer
-                for advisory in release.affecting:
-                    if advisory.id not in accepted:
-                        all_still_open &= catalog.affected[advisory]
-                if newer != all_still_open:
-                    self.goals[p] = newer ^ all_still_open
+                if overrides and p in overrides:
+                    goals = overrides[p]
+                else:
+                    goals = self.closing(p, release)
+                if goals:
+                    self.goals[p] = goals
         self.proposals = {}
         self._complete = None
         self._bundles = None
+
+    def closing(self, p, release, accepted=()):
+        # To close at least one, leave the intersection of all unaccepted ranges.
+        newer = self.domains[p] ^ self.stay[p]
+        all_still_open = newer
+        for advisory in release.affecting:
+            if advisory.id not in accepted:
+                all_still_open &= self.catalog.affected[advisory]
+        return newer ^ all_still_open
 
     def _fix(self, domains, pending, p, release):
         bit = self.catalog.bit[release]
@@ -343,6 +350,7 @@ class Inputs:
     def __init__(self, fleet):
         self.catalog = Catalog(fleet.packages)
         self.inventories = {}
+        self.package_for = {a.id: a.package_id for a in fleet.advisories.values()}
         # Only the last (greatest) until for a pair can matter to a future plan. A new
         # acceptance invalidates Inputs; advancing beyond an until changes the roster key.
         deadlines = {e.fix_by for d in fleet.deployments.values() for e in d.active()}
@@ -360,11 +368,31 @@ class Inputs:
             # A transferred plan may itself contain unnecessary moves inside a run. It must
             # still be checked, using the true installed releases as its starting points.
             current = tuple(item.release for item in deployment.packages.values())
-        accepted = frozenset(a for a, spans in deployment.acceptances.items() if spans[-1][1] >= day)
-        key = current, accepted
+        key = current, ()
         if key not in self.inventories:
-            self.inventories[key] = Inventory(self.catalog, deployment.packages, current, accepted)
+            self.inventories[key] = Inventory(self.catalog, deployment.packages, current)
+        base = self.inventories[key]
+        if not deployment.acceptances:
+            return base
+        # Different accepted IDs often leave the exact same legal closing targets. Only
+        # differences in those masks can change the search; risk is scored separately.
+        accepted = self.accepted(deployment, day)
+        overrides = {}
+        for p in {self.package_for[a] for a in accepted}:
+            if p in base.goals:
+                choices = base.closing(p, deployment.packages[p].release, accepted)
+                if choices != base.goals[p]:
+                    overrides[p] = choices
+        if not overrides:
+            return base
+        key = current, tuple(sorted(overrides.items()))
+        if key not in self.inventories:
+            self.inventories[key] = Inventory(self.catalog, deployment.packages, current, overrides)
         return self.inventories[key]
+
+    @staticmethod
+    def accepted(deployment, day):
+        return {a for a, spans in deployment.acceptances.items() if spans[-1][1] >= day}
 
     def plan(self, fleet, day, slots):
         roster = tuple((d, d.criticality) for d in fleet.deployments.values() if d.upgradable_on(day))
@@ -402,9 +430,10 @@ class Inputs:
         groups = {}
         for deployment, inventory in eligible:
             gains = self.gains.setdefault(deployment, {})
+            accepted = self.accepted(deployment, day)
             for bundle, plain in inventory.proposals_by_bundle():
                 if bundle not in gains:
-                    gains[bundle] = _gain(deployment, bundle, day, inventory.accepted)
+                    gains[bundle] = _gain(deployment, bundle, day, accepted)
                 own = deployment.id if plain else None
                 group = groups.setdefault((bundle, own), [0, []])
                 group[0] += gains[bundle] * deployment.criticality
@@ -415,6 +444,17 @@ class Inputs:
             return -(gain * SCALE // len(bundle))
 
         ranked = sorted(groups.items(), key=priority)
+        # Identical non-plain domains and closing masks admit the same moves. Once all
+        # deployments have contributed their individual scores, search one representative
+        # per inventory. Its entire plan can be shared with the others for no extra slots.
+        # Keep individual decisions when a plain slot or a harmless filler may be needed.
+        expansion = {}
+        if all(own is None and gain >= 0 for (_, own), (gain, _) in ranked):
+            representatives = {}
+            for deployment, inventory in eligible:
+                first = representatives.setdefault(inventory, deployment)
+                expansion.setdefault(first.id, []).append(deployment.id)
+            eligible = [(d, inv) for inv, d in representatives.items()]
         selection = Selection(slots)
         tried_fill = False
         for (bundle, _), (gain, members) in ranked:
@@ -423,11 +463,16 @@ class Inputs:
                     return selection.result()
                 tried_fill = True
             for deployment, inventory in members:
-                selection.add(deployment, inventory, bundle)
+                if not expansion or deployment.id in expansion:
+                    selection.add(deployment, inventory, bundle)
             if not selection.room:
                 break
         selection.finish(eligible)
-        return selection.result()
+        result = selection.result()
+        if expansion:
+            for _, _, ids in result:
+                ids[:] = sorted(d for first in ids for d in expansion[first])
+        return result
 
 
 def inputs(fleet):
