@@ -132,6 +132,14 @@ def post_freeze(state, caller, _, body):
     return "freeze", body
 
 
+def post_acceptance(state, caller, _, body):
+    deployment = find_deployment(state, caller, body["deployment_id"])
+    advisory = state.fleet.advisories.get(body["advisory_id"])
+    if advisory is None or advisory.id not in deployment.exposures.get(advisory.package_id, ()):
+        raise Refusal(409, "not_exposed", "the deployment is not exposed to this advisory")
+    return "accept", body
+
+
 def post_plan(state, caller, _, body):
     if body["day"] in state.fleet.planned_days:
         raise Refusal(409, "already_planned", "this day already has a plan")
@@ -152,6 +160,20 @@ def read_day(state, query):
     raise Invalid("as_of must be an integer within the available history")
 
 
+def read_moment(state, query):
+    day = read_day(state, query)
+    if "known" not in query:
+        return day, state.fleet.day
+    text = query["known"]
+    if "as_of" in query and re.fullmatch("[0-9]+", text):
+        digits = text.lstrip("0") or "0"
+        if len(digits) <= 4000:
+            known = int(digits)
+            if max(day, state.knowledge_floor) <= known <= state.fleet.day:
+                return day, known
+    raise Invalid("known requires as_of and a day within the available knowledge history")
+
+
 def get_deployment(state, caller, deployment_id, query):
     return deployment_text(state.fleet.deployments[deployment_id].at(read_day(state, query)))
 
@@ -161,7 +183,7 @@ def get_advisory(state, caller, advisory_id, query):
 
 
 def get_summary(state, caller, _, query):
-    return to_json(state.fleet.summary(read_day(state, query)))
+    return to_json(state.fleet.summary(*read_moment(state, query)))
 
 
 def get_exposures(state, caller, _, query):
@@ -183,9 +205,9 @@ def get_exposures(state, caller, _, query):
         after = tuple(query["after"].split("/"))
         if len(after) != 2 or not all(map(validation.IDENTIFIER.fullmatch, after)):
             raise Invalid("after must be <deployment_id>/<advisory_id>")
-    day = read_day(state, query)
-    page, has_more = fleet.exposures_page(visible, ecosystem, after, limit, day)
-    return to_json({"exposures": [exposure_view(deployment, exposure, day)
+    day, known = read_moment(state, query)
+    page, has_more = fleet.exposures_page(visible, ecosystem, after, limit, day, known)
+    return to_json({"exposures": [exposure_view(deployment, exposure, day, known)
                                   for deployment, exposure in page],
                     "has_more": has_more})
 
@@ -229,6 +251,7 @@ ROUTES = [
     Route("POST", "/deployments/{deployment_id}/changes", {"ops"}, post_change,
           validation.change),
     Route("POST", "/freezes", {"team", "ops"}, post_freeze, validation.freeze),
+    Route("POST", "/acceptances", {"team", "ops"}, post_acceptance, validation.acceptance),
     Route("POST", "/plans", {"ops"}, post_plan, validation.plan),
     Route("GET", "/advisories/{advisory_id}", {"ops"}, get_advisory),
     Route("GET", "/deployments/{deployment_id}", {"ops", "team"}, get_deployment),
@@ -328,9 +351,10 @@ class Service:
             if known:
                 raise Refusal(409, "idempotency_key_reuse",
                               "the key was used for a different request")
-            if body["day"] < self._state.fleet.day:
-                raise Refusal(409, "stale_time",
-                              "day is lower than the highest day already accepted")
+            minimum = (self._state.earliest_scan() if route.action is post_scan
+                       else self._state.fleet.day)
+            if body["day"] < minimum:
+                raise Refusal(409, "stale_time", "day is earlier than the allowed minimum")
             change = route.action(self._state, caller, path_id, body)
         except Refusal as refusal:
             if known or not usable_key:

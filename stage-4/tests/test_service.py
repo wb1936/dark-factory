@@ -90,7 +90,7 @@ class ServiceCase(unittest.TestCase):
 
 class Requests(ServiceCase):
     def test_checks_run_in_the_order_of_the_specification(self):
-        self.release("libz", "1.0.0", day=5)
+        self.release("libz", "1.0.0", day=16)  # day 1 is now outside 14-day scan grace
         scans = "/deployments/{}/scans"
         self.refused(self.post(scans.format("nope"), {}, "wrong"), 401, "unauthenticated")
         self.refused(self.post(scans.format("nope"), {}, "feed"), 403, "forbidden")
@@ -98,7 +98,7 @@ class Requests(ServiceCase):
         self.refused(self.post(scans.format("d1"), {"day": 1}, "scanner"), 422, "validation_failed")
         stale = {"day": 1, "packages": [{"package": "libz", "version": "2.0.0"}]}
         self.refused(self.post(scans.format("d1"), stale, "scanner"), 409, "stale_time")
-        self.refused(self.post(scans.format("d1"), {**stale, "day": 5}, "scanner"),
+        self.refused(self.post(scans.format("d1"), {**stale, "day": 16}, "scanner"),
                      409, "unknown_release")
 
     def test_a_refused_request_does_not_raise_the_day(self):

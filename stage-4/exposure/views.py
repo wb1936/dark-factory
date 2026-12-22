@@ -39,15 +39,16 @@ def deployment_text(deployment):
     return '{"deployment":' + record.replace("[]", f"[{packages}]", 1) + "}"
 
 
-def exposure_view(deployment, exposure, day):
+def exposure_view(deployment, exposure, day, known):
     advisory = exposure.advisory
+    accepted = deployment.accepted_until(advisory.id, day)
     return {"deployment_id": deployment.id, "advisory_id": advisory.id,
             "ecosystem": advisory.ecosystem, "package": advisory.package,
             "version": deployment.packages[advisory.package_id].version,
             "via": deployment.via(advisory.package_id),
             "opened_day": exposure.opened_day, "fix_by": exposure.fix_by,
-            "exploited": advisory.exploited_day is not None and advisory.exploited_day <= day,
-            "overdue": day > exposure.fix_by}
+            "exploited": advisory.exploited_at(day, known), "accepted_until": accepted,
+            "overdue": accepted is None and day > exposure.fix_by}
 
 
 def _changed_token(fleet, change):
@@ -63,6 +64,12 @@ def _changed_yank(fleet, change):
     release = fleet.find_release(change["ecosystem"], change["package"], change["version"])
     return to_json({"yank": {"ecosystem": change["ecosystem"], "package": change["package"],
                              "version": release.version, "day": change["day"]}})
+
+
+def _changed_acceptance(fleet, change):
+    return to_json({"acceptance": {"deployment_id": change["deployment_id"],
+                                   "advisory_id": change["advisory_id"],
+                                   "from": change["day"], "until": change["until"]}})
 
 
 def _changed_freeze(fleet, change):
@@ -100,6 +107,7 @@ ANSWERS = {
     "scan": (200, _changed_deployment),
     "change": (200, _changed_deployment),
     "freeze": (201, _changed_freeze),
+    "accept": (201, _changed_acceptance),
     "record_plan": (201, _changed_plan),
 }
 

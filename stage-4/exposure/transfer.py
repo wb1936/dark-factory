@@ -24,7 +24,7 @@ STAGE_1_FIELDS = {
     'publish': {'day', 'advisory_id', 'package', 'ranges', 'severity', 'likelihood'},
 }
 STAGE_2_CHANGES = {'yank', 'freeze'}
-STAGE_4_CHANGES = {'amend', 'withdraw'}
+STAGE_4_CHANGES = {'amend', 'withdraw', 'accept'}
 
 DIGEST = re.compile('[0-9a-f]{64}')
 # Each change: who makes it (None: a team or ops), its path, and the 409s of its own.
@@ -39,6 +39,7 @@ ROUTES = {
     'scan': ('scanner', '/deployments/{deployment_id}/scans', ('unknown_release',)),
     'change': ('ops', '/deployments/{deployment_id}/changes', ()),
     'freeze': (None, '/freezes', ()),
+    'accept': (None, '/acceptances', ('not_exposed',)),
     'give_token': ('ops', '/tokens', ('token_taken',)),
     'record_plan': ('ops', '/plans', ('already_planned',)),
 }
@@ -95,10 +96,10 @@ def _plan(fleet, args):
             _require(deployment.upgradable_on(day) and (deployment_id, id) not in upgraded)
             _require(target.key > deployment.packages[id].release.key)
             upgraded.add((deployment_id, id))
-            if fleet.has_requirements:
+            if fleet.needs_bundle_planner:
                 targets.setdefault(deployment, []).append((id, target))
     _require(len(upgrades) <= slots)
-    if fleet.has_requirements:
+    if fleet.needs_bundle_planner:
         _require(bundles.legal(fleet, day, slots - len(upgrades), targets))
     elif len(upgrades) < slots:
         checked = set()
@@ -141,7 +142,8 @@ def _accepted(state, change, reply):
     fleet = state.fleet
     caller, path, _ = ROUTES[name]
     _require(_may_call(reply['caller'], caller) and reply['path'] == path.format(**args))
-    _require(validation._day(args['day']) >= fleet.day)
+    minimum = state.earliest_scan() if name == 'scan' else fleet.day
+    _require(validation._day(args['day']) >= minimum)
     if name == 'scan':
         _scan(fleet, args)
         return
@@ -178,6 +180,12 @@ def _accepted(state, change, reply):
     elif name == 'change':
         _require(body.pop('deployment_id') in fleet.deployments)
         validation.change(body)
+    elif name == 'accept':
+        validation.acceptance(body)
+        deployment = fleet.deployments[body['deployment_id']]
+        _require(reply['caller'] in ('ops', f'team:{deployment.team_id}'))
+        advisory = fleet.advisories[body['advisory_id']]
+        _require(advisory.id in deployment.exposures[advisory.package_id])
     elif name == 'freeze':
         validation.freeze(body)
         team_id = fleet.deployments[body['deployment_id']].team_id
@@ -223,11 +231,12 @@ def _refused(state, reply):
         elif reply['path'] != route:
             continue
         if status == 404:
-            _require(name in ('give_token', 'freeze') and code == 'not_found')
+            _require(name in ('give_token', 'freeze', 'accept') and code == 'not_found')
         elif status == 422:
             _require(code == 'validation_failed')
         elif code == 'stale_time':
-            _require(status == 409 and fleet.day > 0)
+            minimum = state.earliest_scan() if name == 'scan' else fleet.day
+            _require(status == 409 and minimum > 0)
         else:
             _require(status == 409 and code in conflicts)
             if name == 'record_plan':

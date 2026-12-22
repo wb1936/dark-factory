@@ -336,7 +336,7 @@ def plan(fleet, day, slots):
     the one that saves the most first."""
     if not slots:
         return []
-    if fleet.has_requirements:
+    if fleet.needs_bundle_planner:
         return bundles.inputs(fleet).plan(fleet, day, slots)
     if fleet.plan_inputs is None:
         fleet.plan_inputs = _Inputs(fleet)

@@ -102,8 +102,9 @@ class Catalog:
 
 class Inventory:
     """Shared by deployments with the same choices, regardless of advisory deadlines."""
-    def __init__(self, catalog, packages, starts):
+    def __init__(self, catalog, packages, starts, accepted):
         self.catalog = catalog
+        self.accepted = accepted
         self.stay, self.domains, self.goals = {}, {}, {}
         for p, release in zip(packages, starts):
             here = self.stay[p] = catalog.bit[release]
@@ -113,7 +114,8 @@ class Inventory:
                 # To close at least one, move outside the intersection of the open advisories.
                 all_still_open = newer
                 for advisory in release.affecting:
-                    all_still_open &= catalog.affected[advisory]
+                    if advisory.id not in accepted:
+                        all_still_open &= catalog.affected[advisory]
                 if newer != all_still_open:
                     self.goals[p] = newer ^ all_still_open
         self.proposals = {}
@@ -231,14 +233,18 @@ class Inventory:
         return self.proposals[p]
 
 
-def _gain(deployment, bundle, day):
+def _gain(deployment, bundle, day, accepted):
     """Today's net reduction in risk, including newly opened exposures on supporting moves."""
     gain = 0
     for p, target in bundle:
         held = deployment.exposures.get(p, {})
         for exposure in held.values():
+            if exposure.advisory.id in accepted:
+                continue
             gain += exposure.advisory.weight * (OVERDUE_FACTOR if day > exposure.fix_by else 1)
         for advisory in target.affecting:
+            if advisory.id in accepted:
+                continue
             previous = held.get(advisory.id)
             gain -= advisory.weight * (OVERDUE_FACTOR if previous and day > previous.fix_by else 1)
     return gain
@@ -337,20 +343,27 @@ class Inputs:
     def __init__(self, fleet):
         self.catalog = Catalog(fleet.packages)
         self.inventories = {}
-        self.deadlines = sorted({e.fix_by for d in fleet.deployments.values() for e in d.active()})
+        # Only the last (greatest) until for a pair can matter to a future plan. A new
+        # acceptance invalidates Inputs; advancing beyond an until changes the roster key.
+        deadlines = {e.fix_by for d in fleet.deployments.values() for e in d.active()}
+        deadlines.update(spans[-1][1] for d in fleet.deployments.values()
+                         for spans in d.acceptances.values())
+        self.deadlines = sorted(deadlines)
         self.cache = {}
         self.interval = None
         self.gains = {}
 
-    def inventory(self, deployment, fixed=()):
+    def inventory(self, deployment, day, fixed=()):
         starts = self.catalog.start
-        key = tuple(starts[item.release] for item in deployment.packages.values())
+        current = tuple(starts[item.release] for item in deployment.packages.values())
         if fixed and any(r.key <= starts[deployment.packages[p].release].key for p, r in fixed):
             # A transferred plan may itself contain unnecessary moves inside a run. It must
             # still be checked, using the true installed releases as its starting points.
-            key = tuple(item.release for item in deployment.packages.values())
+            current = tuple(item.release for item in deployment.packages.values())
+        accepted = frozenset(a for a, spans in deployment.acceptances.items() if spans[-1][1] >= day)
+        key = current, accepted
         if key not in self.inventories:
-            self.inventories[key] = Inventory(self.catalog, deployment.packages, key)
+            self.inventories[key] = Inventory(self.catalog, deployment.packages, current, accepted)
         return self.inventories[key]
 
     def plan(self, fleet, day, slots):
@@ -363,7 +376,7 @@ class Inputs:
             if interval != self.interval:
                 self.interval = interval
                 self.gains.clear()
-            eligible = [(d, self.inventory(d)) for d, _ in roster if d.exposures]
+            eligible = [(d, self.inventory(d, day)) for d, _ in roster if d.exposures]
             self.cache[key] = self._choose(eligible, roster, day, slots)
         return self.cache[key]
 
@@ -391,7 +404,7 @@ class Inputs:
             gains = self.gains.setdefault(deployment, {})
             for bundle, plain in inventory.proposals_by_bundle():
                 if bundle not in gains:
-                    gains[bundle] = _gain(deployment, bundle, day)
+                    gains[bundle] = _gain(deployment, bundle, day, inventory.accepted)
                 own = deployment.id if plain else None
                 group = groups.setdefault((bundle, own), [0, []])
                 group[0] += gains[bundle] * deployment.criticality
@@ -436,7 +449,7 @@ def legal(fleet, day, room, targets):
         if not deployment.upgradable_on(day):
             continue
         fixed = tuple(targets.get(deployment, ()))
-        inventory = compiled.inventory(deployment, fixed)
+        inventory = compiled.inventory(deployment, day, fixed)
         signature = inventory, fixed
         if signature in checked:
             continue

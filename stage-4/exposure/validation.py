@@ -256,6 +256,16 @@ def plan(body):
     return {"day": _day(body["day"]), "slots": _integer(body["slots"], "slots", 0, MAX_SLOTS)}
 
 
+def acceptance(body):
+    _object(body, "the body", ("deployment_id", "advisory_id", "day", "until"))
+    day, until = _day(body["day"]), _day(body["until"])
+    if until < day:
+        raise Invalid("until must be day or later")
+    return {"deployment_id": _match(IDENTIFIER, body["deployment_id"], "deployment_id"),
+            "advisory_id": _match(IDENTIFIER, body["advisory_id"], "advisory_id"),
+            "day": day, "until": until}
+
+
 def freeze(body):
     _object(body, "the body", ("deployment_id", "from", "until", "day"))
     day, first, last = _day(body["day"]), _day(body["from"]), _day(body["until"])

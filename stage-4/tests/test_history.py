@@ -36,7 +36,8 @@ class Past(GraphCase):
                 self.assertEqual(e, {"deployment_id": "d1", "advisory_id": "A", "ecosystem": "heron",
                                      "package": "lib", "version": version, "via": via,
                                      "opened_day": opened, "fix_by": opened + 7,
-                                     "exploited": exploited, "overdue": overdue})
+                                     "exploited": exploited, "accepted_until": None,
+                                     "overdue": overdue})
                 self.assertEqual(page["has_more"], day >= 4)
             [b] = self.get("/exposures?as_of=11&after=d1/A&ecosystem=heron")["exposures"]
             self.assertEqual((b["advisory_id"], b["opened_day"]), ("B", 4))

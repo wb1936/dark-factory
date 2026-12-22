@@ -17,6 +17,7 @@ import hashlib
 from collections import namedtuple
 
 from .fleet import Fleet, package_id
+from .timeline import LATENESS
 from .views import answer
 
 STAGE = 4  # the stage this service implements
@@ -32,6 +33,7 @@ FLEET_CHANGES = {
     "scan": Fleet.scan,
     "change": Fleet.change,
     "freeze": Fleet.freeze,
+    "accept": Fleet.accept,
     "record_plan": Fleet.record_plan,
 }
 
@@ -81,6 +83,11 @@ class State:
             state.apply(entry)
         return state
 
+    def earliest_scan(self):
+        if self.stage < 4:
+            return self.fleet.day
+        return max(self.knowledge_floor, self.fleet.day - LATENESS)
+
     def caller(self, digest):
         caller = self.tokens.get(digest)
         return caller if caller and self.current[caller] == digest else None
@@ -114,8 +121,6 @@ class State:
             if self.stage == 3:
                 self.knowledge_floor = self.fleet.day
             self.stage = arguments["number"]
-            # Stage 2 will set the floor at its end; its intermediate snapshots are not read.
-            self.fleet.keep_history = self.stage != 2
         elif name == "reset":
             self._reset(**arguments)
         elif name == "give_token":
