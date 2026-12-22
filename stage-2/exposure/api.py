@@ -16,7 +16,7 @@ from .http_server import Html
 from .refusals import Invalid, NotFound, Refusal
 from .state import STAGE, TAKE_OVER, State, token_digest
 from .versions import ECOSYSTEMS
-from .views import advisory_view, deployment_view, exposure_view, to_json
+from .views import advisory_view, deployment_text, exposure_view, to_json
 
 DASHBOARD = Html(Path(__file__).with_name("dashboard.html").read_bytes())
 
@@ -113,23 +113,24 @@ def post_freeze(state, caller, _, body):
 
 
 def post_plan(state, caller, _, body):
-    if body["day"] in state.fleet.plans:
+    if body["day"] in state.fleet.planned_days:
         raise Refusal(409, "already_planned", "this day already has a plan")
     return "record_plan", {**body, "upgrades": planner.plan(state.fleet, **body)}
 
 
 # Reads ----------------------------------------------------------------------------------------
+# Each takes the state, the caller, the id in the path and the query, and returns JSON text.
 
 def get_deployment(state, caller, deployment_id, query):
-    return {"deployment": deployment_view(state.fleet.deployments[deployment_id])}
+    return deployment_text(state.fleet.deployments[deployment_id])
 
 
 def get_advisory(state, caller, advisory_id, query):
-    return {"advisory": advisory_view(state.fleet.advisories[advisory_id])}
+    return to_json({"advisory": advisory_view(state.fleet.advisories[advisory_id])})
 
 
 def get_summary(state, caller, _, query):
-    return state.fleet.summary()
+    return to_json(state.fleet.summary())
 
 
 def get_exposures(state, caller, _, query):
@@ -152,9 +153,9 @@ def get_exposures(state, caller, _, query):
         if len(after) != 2 or not all(map(validation.IDENTIFIER.fullmatch, after)):
             raise Invalid("after must be <deployment_id>/<advisory_id>")
     page, has_more = fleet.exposures_page(visible, ecosystem, after, limit)
-    return {"exposures": [exposure_view(deployment, exposure, fleet.day)
-                          for deployment, exposure in page],
-            "has_more": has_more}
+    return to_json({"exposures": [exposure_view(deployment, exposure, fleet.day)
+                                  for deployment, exposure in page],
+                    "has_more": has_more})
 
 
 # Routes ---------------------------------------------------------------------------------------
@@ -246,7 +247,7 @@ class Service:
         self._locate(route, caller, path_id)
         fields = {name: values[0] for name, values
                   in parse_qs(query, keep_blank_values=True).items()}
-        return 200, to_json(route.action(self._state, caller, path_id, fields))
+        return 200, route.action(self._state, caller, path_id, fields)
 
     def _authenticate(self, header):
         scheme, _, token = header.partition(" ")

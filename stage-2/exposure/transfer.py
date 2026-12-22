@@ -11,8 +11,8 @@ import hashlib
 import json
 import re
 
-from . import planner, validation
-from .fleet import package_id
+from . import validation
+from .fleet import is_plain
 from .journal import FORMAT
 from .refusals import Invalid
 from .state import STAGE, TAKE_OVER, State, holder_name
@@ -74,31 +74,35 @@ def _scan(fleet, args):
 def _plan(fleet, args):
     """Check rules 3 and 4, without running the planning policy during replay."""
     day, slots, upgrades = args['day'], args['slots'], args['upgrades']
-    _require(day not in fleet.plans and type(upgrades) is list)
-    seen = set()
-    for item in upgrades:
-        _require(item.keys() == {'deployment_id', 'ecosystem', 'package', 'version'})
-        dep = fleet.deployments[item['deployment_id']]
-        target = fleet.find_release(item['ecosystem'], item['package'], item['version'])
-        id = package_id(item['ecosystem'], item['package'])
-        _require(dep.upgradable_on(day) and (dep.id, id) not in seen)
-        _require(target.version == item['version'] and not target.yanked)
-        _require(target.key > dep.packages[id].release.key)
-        seen.add((dep.id, id))
-    taken = planner.slots_taken(upgrades)
-    _require(taken <= slots)
-    if taken < slots:
+    _require(day not in fleet.planned_days and type(upgrades) is list)
+    upgraded, shared = set(), set()
+    for id, version, deployments in upgrades:  # one item for each slot
+        target = fleet.packages[id].find(version)
+        _require(target.version == version and not target.yanked)
+        _require(type(deployments) is list and deployments)
+        if is_plain(id):
+            _require(len(deployments) == 1)
+        else:
+            _require((id, version) not in shared)
+            shared.add((id, version))
+        for deployment_id in deployments:
+            deployment = fleet.deployments[deployment_id]
+            _require(deployment.upgradable_on(day) and (deployment_id, id) not in upgraded)
+            _require(target.key > deployment.packages[id].release.key)
+            upgraded.add((deployment_id, id))
+    _require(len(upgrades) <= slots)
+    if len(upgrades) < slots:
         checked = set()
-        for dep in fleet.deployments.values():
-            if not dep.upgradable_on(day):
+        for deployment in fleet.deployments.values():
+            if not deployment.upgradable_on(day):
                 continue
-            for id in dep.exposures:
-                package, _, release = dep.packages[id]
-                if (dep.id, id) in seen or release in checked:
+            for id in deployment.exposures:
+                running = deployment.packages[id]
+                if (deployment.id, id) in upgraded or running.release in checked:
                     continue
-                checked.add(release)
-                held = set(release.affecting)
-                for newer in package.upgrades_from(release):
+                checked.add(running.release)
+                held = set(running.release.affecting)
+                for newer in running.package.upgrades_from(running.release):
                     _require(held.issubset(newer.affecting))
 
 
@@ -203,7 +207,7 @@ def _refused(state, reply):
         else:
             _require(status == 409 and code in conflicts)
             if name == 'record_plan':
-                _require(fleet.day in fleet.plans)
+                _require(fleet.day in fleet.planned_days)
             elif name == 'publish':
                 _require(fleet.advisories)
             elif name == 'release':

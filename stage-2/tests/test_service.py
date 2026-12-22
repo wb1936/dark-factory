@@ -165,6 +165,48 @@ class Exposures(ServiceCase):
         self.assertEqual(self.get("/summary")["risk"], 3 * 90 * 10 * 5)
 
 
+class Ecosystems(ServiceCase):
+    def test_a_package_is_its_ecosystem_and_name_and_plain_is_the_default(self):
+        for package, version in (("libz", "1.0.0"), ("wren libz", "1.0.0+a"),
+                                 ("heron libz", "1.0"), ("crane libz", "1.0-01")):
+            self.release(package, version)
+        for package, same in (("plain libz", "1.0.0"), ("wren libz", "1.0.0"),
+                              ("heron libz", "0!1"), ("crane libz", "01.0-1")):
+            body = {**self.named(package), "version": same, "day": 0}
+            self.refused(self.post("/releases", body, "feed"), 409, "already_released")
+        self.publish("A1", "heron libz", None, "1.1", 50)
+        self.scan("d1", 0, {"wren libz": "1.0.0+b", "libz": "1.0.0", "heron libz": "1.0.0",
+                            "crane libz": "1.0-1"})
+        self.assertEqual(
+            [(p["ecosystem"], p["package"], p["version"])
+             for p in self.get("/deployments/d1")["deployment"]["packages"]],
+            [("crane", "libz", "1.0-1"), ("heron", "libz", "1.0.0"), ("plain", "libz", "1.0.0"),
+             ("wren", "libz", "1.0.0+b")])
+        self.assertEqual(self.get("/exposures?ecosystem=crane")["exposures"], [])
+        [exposure] = self.get("/exposures?ecosystem=heron")["exposures"]
+        self.assertEqual((exposure["ecosystem"], exposure["version"]), ("heron", "1.0.0"))
+
+    def test_an_unknown_ecosystem_or_a_version_of_another_one_is_invalid(self):
+        self.release("heron libz", "1.0")
+        for wrong in ({"ecosystem": "Heron"}, {"ecosystem": None}, {"ecosystem": "crane!"},
+                      {"ecosystem": "plain", "version": "1.0"}, {"version": "1.0"}):
+            body = {"package": "libz", "version": "1.0.0", "day": 0, **wrong}
+            self.refused(self.post("/releases", body, "feed"), 422, "validation_failed")
+            self.refused(self.post("/yanks", body, "feed"), 422, "validation_failed")
+        self.refused(self.send("GET", "/exposures?ecosystem="), 422, "validation_failed")
+        body = {"advisory_id": "A1", "ecosystem": "heron", "package": "libz", "severity": 1,
+                "likelihood": 0, "ranges": [{"introduced": "2.0", "fixed": "2.0.0"}], "day": 0}
+        self.refused(self.post("/advisories", body, "feed"), 422, "validation_failed")
+
+    def test_another_spelling_of_the_same_version_keeps_the_exposure(self):
+        self.release("crane libz", "1.0")
+        self.publish("A1", "crane libz", "1.0-0", None, 90)
+        self.scan("d1", 1, {"crane libz": "1.0"})
+        self.scan("d1", 3, {"crane libz": "0:1.0-00"})
+        [exposure] = self.get("/exposures")["exposures"]
+        self.assertEqual((exposure["version"], exposure["opened_day"]), ("0:1.0-00", 1))
+
+
 class Plans(ServiceCase):
     def test_reused_scores_follow_deadlines_and_changes(self):
         self.release("a", "1.0.0", "2.0.0")
@@ -211,6 +253,93 @@ class Plans(ServiceCase):
         self.scan("d1", 0, libz="1.0.0", clean="1.0.0")
         self.assertEqual(self.plan(0, 1), [("d1", "clean", "1.1.0")])
         self.assertEqual(self.plan(3, 2), [("d1", "libz", "1.1.0")])
+
+
+class SharedSlots(ServiceCase):
+    def test_one_slot_takes_a_release_to_every_deployment_except_for_plain_packages(self):
+        for package in ("libz", "heron libz", "crane libz"):
+            self.release(package, "1.0.0", "2.0.0")
+            self.publish(f"A-{package.replace(' ', '-')}", package, None, "2.0.0", 50)
+        runs = {"libz": "1.0.0", "heron libz": "1.0.0", "crane libz": "1.0.0"}
+        self.post("/deployments/d2/changes", {"day": 0, "windows": [0]})
+        self.scan("d1", 0, runs)
+        self.scan("d2", 0, runs)
+        status, answer = self.post("/plans", {"day": 0, "slots": 3})
+        upgrades = [(u["ecosystem"], u["deployment_id"]) for u in answer["plan"]["upgrades"]]
+        self.assertEqual(sorted(upgrades), [("crane", "d1"), ("crane", "d2"), ("heron", "d1"),
+                                            ("heron", "d2"), ("plain", "d2")])
+        self.assertEqual(len(self.plan(7, 4)), 6)
+
+    def test_a_second_release_of_a_package_takes_a_second_slot(self):
+        self.release("wren libz", "1.0.0", "1.1.0", "2.0.0", "2.1.0")
+        self.publish("A1", "wren libz", None, "1.1.0", 50)
+        self.publish("A2", "wren libz", "2.0.0", "2.1.0", 40)
+        self.publish("A3", "wren libz", "2.1.0", None, 45)  # d2's only way out has its own flaw
+        self.post("/deployments/d2/changes", {"day": 0, "windows": [0]})
+        self.scan("d1", 0, {"wren libz": "1.0.0"})
+        self.scan("d2", 0, {"wren libz": "2.0.0"})
+        self.assertEqual(self.plan(0, 1), [("d1", "libz", "1.1.0")])
+        self.assertEqual(sorted(self.plan(7, 2)), [("d1", "libz", "1.1.0"), ("d2", "libz", "2.1.0")])
+
+    def test_no_plan_upgrades_to_a_yanked_release_but_a_scan_may_report_it(self):
+        self.release("heron libz", "1.0", "1.1", "2.0")
+        self.publish("A1", "heron libz", None, "1.1", 50)
+        self.scan("d1", 0, {"heron libz": "1.0"})
+        self.refused(self.yank("heron libz", "3.0"), 409, "unknown_release")
+        status, answer = self.yank("heron libz", "2.0.0")
+        self.assertEqual((status, answer), (200, {"yank": {
+            "ecosystem": "heron", "package": "libz", "version": "2.0", "day": 0}}))
+        self.refused(self.yank("heron libz", "2"), 409, "already_yanked")
+        self.assertEqual(self.plan(0, 5), [("d1", "libz", "1.1")])
+        self.yank("heron libz", "1.1", day=1)
+        self.assertEqual(self.plan(7, 5), [])
+        self.scan("d1", 7, {"heron libz": "2.0"})
+        self.assertEqual(self.get("/exposures")["exposures"], [])
+
+    def test_a_frozen_deployment_is_left_alone_from_the_first_to_the_last_day(self):
+        self.release("heron libz", "1.0", "1.1")
+        self.publish("A1", "heron libz", None, "1.1", 50)
+        self.scan("d1", 0, {"heron libz": "1.0"})
+        freeze = {"deployment_id": "d1", "from": 3, "until": 7, "day": 1}
+        self.refused(self.post("/freezes", freeze, "feed"), 403, "forbidden")
+        self.refused(self.post("/freezes", freeze, "team-2"), 404, "not_found")
+        for wrong in ({"from": 0}, {"until": 2}, {"from": None}):
+            self.refused(self.post("/freezes", {**freeze, **wrong}), 422, "validation_failed")
+        self.assertEqual(self.post("/freezes", freeze, "team-1"), (201, {"freeze": freeze}))
+        planned = {day: len(self.plan(day, 1)) for day in (3, 7, 10)}
+        self.assertEqual(planned, {3: 0, 7: 0, 10: 1})
+        self.restart()
+        self.post("/freezes", {**freeze, "from": 14, "until": 14, "day": 10})
+        self.assertEqual((self.plan(14, 1), len(self.plan(17, 1))), ([], 1))
+
+
+class Upgrade(ServiceCase):
+    def test_the_state_and_the_answers_of_a_stage_1_service_live_on(self):
+        with open(os.path.join(os.path.dirname(__file__), "stage_1_export.json")) as file:
+            old = json.load(file)
+
+        def repeat():
+            for request in old["requests"]:
+                answer = self.post(request["path"], request["body"], request["token"],
+                                   request["key"])
+                self.assertEqual(answer, (request["status"], json.loads(request["reply"])))
+
+        self.assertEqual(self.post("/_test/import", old["document"])[0], 204)
+        repeat()
+        [exposure, _] = self.get("/exposures?ecosystem=plain")["exposures"]
+        self.assertEqual((exposure["ecosystem"], exposure["package"], exposure["fix_by"]),
+                         ("plain", "libz", 10))
+        self.assertEqual(self.yank("libz", "1.2.0", day=5)[0], 200)
+        self.assertEqual(self.plan(7, 5), [])
+        document = self.get("/_test/export")
+        self.restart()
+        repeat()
+        self.post("/_test/reset", RESET)
+        self.assertEqual(self.post("/_test/import", document)[0], 204)
+        repeat()
+        self.assertEqual(self.get("/_test/export"), document)
+        mislabelled = {**document, "format": "exposure-journal-1"}
+        self.refused(self.post("/_test/import", mislabelled), 422, "validation_failed")
 
 
 class Recovery(ServiceCase):

@@ -5,7 +5,6 @@ state changes, they never refuse (callers check first), and they depend on nothi
 arguments, so replaying the same calls rebuilds the same fleet.
 """
 from bisect import bisect_left, bisect_right, insort
-from collections import namedtuple
 from operator import attrgetter, itemgetter
 
 from .versions import order_key
@@ -29,6 +28,10 @@ def package_id(ecosystem, name):
     return f"{ecosystem}/{name}"
 
 
+def is_plain(package_id):
+    return package_id.startswith("plain/")
+
+
 class Advisory:
     __slots__ = ("id", "ecosystem", "package", "package_id", "ranges", "severity", "likelihood",
                  "published_day", "exploited_day", "days_to_fix", "_bounds")
@@ -38,7 +41,8 @@ class Advisory:
         self.ecosystem = ecosystem
         self.package = package
         self.package_id = package_id(ecosystem, package)
-        self.ranges = ranges  # [{"introduced": version or None, "fixed": version or None}]
+        # Versions as they were published, or None. The journal does not keep the order of fields.
+        self.ranges = [{"introduced": r["introduced"], "fixed": r["fixed"]} for r in ranges]
         self.severity = severity
         self.likelihood = likelihood
         self.published_day = published_day
@@ -70,7 +74,7 @@ class Release:
 
 class Package:
     """A package's releases in version order, and its advisories."""
-    __slots__ = ("ecosystem", "name", "releases", "in_order", "advisories", "choices")
+    __slots__ = ("ecosystem", "name", "releases", "in_order", "advisories", "targets", "choices")
 
     def __init__(self, ecosystem, name):
         self.ecosystem = ecosystem
@@ -78,32 +82,32 @@ class Package:
         self.releases = {}  # order key -> Release
         self.in_order = []
         self.advisories = []
-        self.choices = {}  # the planner's notes, good until something here changes
+        self.targets = self.choices = None  # the planner's notes; None once anything here changes
 
     def find(self, version):
         """The release that is this version, however it is written, or None."""
         return self.releases.get(order_key(self.ecosystem, version))
 
     def add_release(self, version):
-        self.choices.clear()
+        self.targets = None
         release = Release(version, order_key(self.ecosystem, version), [])
         release.affecting += (a for a in self.advisories if a.contains(release))
         self.releases[release.key] = release
         insort(self.in_order, release, key=attrgetter("key"))
 
     def yank(self, release):
-        self.choices.clear()
+        self.targets = None
         release.yanked = True
 
     def add_advisory(self, advisory):
-        self.choices.clear()
+        self.targets = None
         self.advisories.append(advisory)
         for release in self.in_order:
             if advisory.contains(release):
                 release.affecting.append(advisory)
 
     def flag_exploited(self, advisory, day):
-        self.choices.clear()
+        self.targets = None
         advisory.exploited_day = day
 
     def upgrades_from(self, release):
@@ -112,8 +116,15 @@ class Package:
         return [candidate for candidate in self.in_order[newer:] if not candidate.yanked]
 
 
-# A package on a deployment: `version` is the text of its latest scan, `release` what it means.
-Running = namedtuple("Running", "package version release")
+class Running:
+    """A package on a deployment."""
+    __slots__ = ("package", "version", "release", "text")
+
+    def __init__(self, package, version):
+        self.package = package
+        self.version = version  # as its latest scan wrote it
+        self.release = package.find(version)
+        self.text = None  # what the API shows of it, once it did
 
 
 class Exposure:
@@ -135,7 +146,7 @@ class Deployment:
         self.criticality = criticality
         self.windows = windows
         self.freezes = []  # [(first day, last day)]
-        self.packages = {}  # package id -> Running
+        self.packages = {}  # package id -> Running, in the order of the ids
         self.last_scan_day = None
         self.exposures = {}  # package id -> {advisory id: Exposure}, if it has any
         self._tally = None
@@ -183,7 +194,7 @@ class Fleet:
         self.packages = {}  # package id -> Package
         self.advisories = {}
         self.plan_inputs = None  # planner snapshot; invalidated by inventory or feed changes
-        self.plans = {}  # day -> the plan, as the API shows it
+        self.planned_days = set()
 
     # Changes ------------------------------------------------------------------------------
 
@@ -247,15 +258,16 @@ class Fleet:
         for id in gone:
             del deployment.packages[id]
             deployment.exposures.pop(id, None)
+        known = len(deployment.packages)
         for id, version in changed.items():
-            package = self.packages[id]
-            release = package.find(version)
-            deployment.packages[id] = Running(package, version, release)
+            running = deployment.packages[id] = Running(self.packages[id], version)
             before = deployment.exposures.pop(id, {})
-            if release.affecting:
+            if running.release.affecting:
                 deployment.exposures[id] = {
                     advisory.id: before.get(advisory.id) or Exposure(advisory, day)
-                    for advisory in release.affecting}
+                    for advisory in running.release.affecting}
+        if len(deployment.packages) > known:
+            deployment.packages = dict(sorted(deployment.packages.items()))
         deployment.last_scan_day = day
         deployment.touch()
 
@@ -275,7 +287,7 @@ class Fleet:
 
     def record_plan(self, day, slots, upgrades):
         self.advance(day)
-        self.plans[day] = {"day": day, "slots": slots, "upgrades": upgrades}
+        self.planned_days.add(day)
 
     # Views --------------------------------------------------------------------------------
 

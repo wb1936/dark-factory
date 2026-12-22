@@ -57,9 +57,8 @@ def from_stage_1(name, arguments):
                 "gone": [package_id("plain", package) for package in arguments["gone"]]}
     if name == "record_plan":
         return {**arguments, "upgrades": [
-            {"deployment_id": upgrade["deployment_id"], "ecosystem": "plain",
-             "package": upgrade["package"], "version": upgrade["version"]}
-            for upgrade in arguments["upgrades"]]}
+            [package_id("plain", upgrade["package"]), upgrade["version"],
+             [upgrade["deployment_id"]]] for upgrade in arguments["upgrades"]]}
     return arguments
 
 

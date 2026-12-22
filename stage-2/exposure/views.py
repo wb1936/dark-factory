@@ -1,9 +1,21 @@
 """What the API shows of the fleet, and the answer to each kind of accepted change."""
 import json
+from functools import lru_cache
 
 
 def to_json(value):
     return json.dumps(value, separators=(",", ":"))
+
+
+@lru_cache(maxsize=65536)
+def _package_text(package, version):
+    ecosystem, _, name = package.partition("/")
+    return to_json({"ecosystem": ecosystem, "package": name, "version": version})
+
+
+def _running_text(id, running):
+    running.text = _package_text(id, running.version)
+    return running.text
 
 
 def advisory_view(advisory):
@@ -13,13 +25,15 @@ def advisory_view(advisory):
             "published_day": advisory.published_day, "exploited_day": advisory.exploited_day}
 
 
-def deployment_view(deployment):
-    return {"deployment_id": deployment.id, "team_id": deployment.team_id,
-            "criticality": deployment.criticality, "windows": deployment.windows,
-            "packages": [{"ecosystem": running.package.ecosystem, "package": running.package.name,
-                          "version": running.version}
-                         for _, running in sorted(deployment.packages.items())],
-            "last_scan_day": deployment.last_scan_day}
+def deployment_text(deployment):
+    """The record of a deployment. The packages are put in as text: a restart and an import
+    repeat the answer to every scan there was, and most packages are the same each time."""
+    packages = ",".join([running.text or _running_text(id, running)
+                         for id, running in deployment.packages.items()])
+    record = to_json({"deployment_id": deployment.id, "team_id": deployment.team_id,
+                      "criticality": deployment.criticality, "windows": deployment.windows,
+                      "packages": [], "last_scan_day": deployment.last_scan_day})
+    return '{"deployment":' + record.replace("[]", f"[{packages}]", 1) + "}"
 
 
 def exposure_view(deployment, exposure, day):
@@ -32,34 +46,42 @@ def exposure_view(deployment, exposure, day):
 
 
 def _changed_token(fleet, change):
-    return {"token": {**change["holder"], "day": change["day"]}}
+    return to_json({"token": {**change["holder"], "day": change["day"]}})
 
 
 def _changed_release(fleet, change):
-    return {"release": {field: change[field]
-                        for field in ("ecosystem", "package", "version", "day")}}
+    return to_json({"release": {field: change[field]
+                                for field in ("ecosystem", "package", "version", "day")}})
 
 
 def _changed_yank(fleet, change):
     release = fleet.find_release(change["ecosystem"], change["package"], change["version"])
-    return {"yank": {"ecosystem": change["ecosystem"], "package": change["package"],
-                     "version": release.version, "day": change["day"]}}
+    return to_json({"yank": {"ecosystem": change["ecosystem"], "package": change["package"],
+                             "version": release.version, "day": change["day"]}})
 
 
 def _changed_freeze(fleet, change):
-    return {"freeze": {field: change[field] for field in ("deployment_id", "from", "until", "day")}}
+    return to_json({"freeze": {field: change[field]
+                               for field in ("deployment_id", "from", "until", "day")}})
 
 
 def _changed_advisory(fleet, change):
-    return {"advisory": advisory_view(fleet.advisories[change["advisory_id"]])}
+    return to_json({"advisory": advisory_view(fleet.advisories[change["advisory_id"]])})
 
 
 def _changed_deployment(fleet, change):
-    return {"deployment": deployment_view(fleet.deployments[change["deployment_id"]])}
+    return deployment_text(fleet.deployments[change["deployment_id"]])
 
 
 def _changed_plan(fleet, change):
-    return {"plan": fleet.plans[change["day"]]}
+    # There may be thousands of upgrades, and those of one slot differ only in their deployment,
+    # so they are put in as text. No character of an id needs an escape.
+    upgrades = []
+    for package, version, deployments in change["upgrades"]:
+        rest = _package_text(package, version)[1:]
+        upgrades += [f'{{"deployment_id":"{id}",{rest}' for id in deployments]
+    plan = to_json({"plan": {"day": change["day"], "slots": change["slots"], "upgrades": []}})
+    return plan.replace("[]", f"[{','.join(upgrades)}]")
 
 
 ANSWERS = {
@@ -77,8 +99,8 @@ ANSWERS = {
 
 def answer(fleet, stage, name, change):
     """The (status, JSON text) with which the service of `stage` answers a change just made."""
-    status, view = ANSWERS[name]
-    text = to_json(view(fleet, change))
+    status, write = ANSWERS[name]
+    text = write(fleet, change)
     if stage == 1:
         # That service had plain packages only and did not say so. Quotes inside a JSON string
         # are escaped, so this text is always the field and never a part of a value.

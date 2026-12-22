@@ -8,86 +8,92 @@ release closes again counts for `STUCK_HORIZON` days, because it cannot be put r
 A plan spends slots, not upgrades. A slot is one plain upgrade, or one release of any other
 package for every deployment that it helps. The planner fills one slot after the other with
 whatever saves the most on top of the slots before it.
+
+Deployments that run the same release of a package with the same fix-by days are planned as one
+group, because an upgrade saves the same for each of them per unit of criticality.
 """
 from heapq import heapify, heappop, heappush, nsmallest
 
-from .fleet import OVERDUE_FACTOR
+from .fleet import OVERDUE_FACTOR, is_plain
 
 HORIZON = 14
 STUCK_HORIZON = 30
 
-
-def _slot(deployment_id, package, version):
-    """What tells the slot of one upgrade from that of another. `package` is a package id."""
-    if package.startswith("plain/"):
-        return deployment_id, package
-    return package, version
-
-
-def slots_taken(upgrades):
-    """How many slots the upgrades of a plan take, given as the API shows them."""
-    return len({_slot(u["deployment_id"], f"{u['ecosystem']}/{u['package']}", u["version"])
-                for u in upgrades})
+# How many releases the planner weighs against each other for a deployment's package. Few packages
+# have more that are worth a look, and with hundreds of them a plan would take too long.
+SHORTLIST = 40
 
 
 # What an upgrade saves --------------------------------------------------------------------------
 
-def _overdue_days(days_left, horizon):
-    """How many of the next `horizon` days, today included, come after a fix-by day that is
-    `days_left` days away."""
-    return min(horizon, max(0, horizon - 1 - days_left))
-
-
-def _cost(advisory, overdue_days, horizon=HORIZON):
-    """The weight, per unit of criticality, summed over the horizon."""
+def _opened_cost(advisory, horizon):
+    """The weight, per unit of criticality, that an exposure opened today has over the horizon."""
+    overdue_days = max(0, horizon - 1 - advisory.days_to_fix)
     return advisory.weight * (horizon + (OVERDUE_FACTOR - 1) * overdue_days)
 
 
-def _opened_cost(advisory, stuck):
-    horizon = STUCK_HORIZON if stuck else HORIZON
-    return _cost(advisory, _overdue_days(advisory.days_to_fix, horizon), horizon)
+def _targets(package):
+    """The releases worth an upgrade, newest first: [(release, {advisory: cost of opening it},
+    the sum of these costs)].
+
+    Left out is a release that a newer one beats for every deployment: whatever is open or would
+    be opened at the newer one is so at this one too, at the same cost or a higher one.
+    """
+    fixable = {a: _opened_cost(a, HORIZON) for a in package.advisories}
+    unfixable = {a: _opened_cost(a, STUCK_HORIZON) for a in package.advisories}
+    targets = []
+    stuck = None
+    for release in reversed(package.in_order):
+        if release.yanked:
+            continue
+        stuck = set(release.affecting) if stuck is None else stuck.intersection(release.affecting)
+        costs = {a: unfixable[a] if a in stuck else fixable[a] for a in release.affecting}
+        if not any(newer.keys() <= costs.keys() and all(costs[a] >= newer[a] for a in newer)
+                   for _, newer, _ in targets[-SHORTLIST:]):
+            targets.append((release, costs, sum(costs.values())))
+        if not costs:
+            break  # nothing older can do better
+    return targets
 
 
 class _Choices:
     """The upgrades from one release that close something, newest first. What they newly open
     costs the same on every day; only the cost of what they close depends on the date.
     """
-    def __init__(self, package, release):
-        self.options = []
+    def __init__(self, targets, release):
         held = release.affecting
         self.weights = [a.weight for a in held]
-        positions = {a: i for i, a in enumerate(held)}
-        stuck = None
-        for candidate in reversed(package.upgrades_from(release)):
-            affecting = candidate.affecting
-            stuck = set(affecting) if stuck is None else stuck.intersection(affecting)
-            kept = {positions[a] for a in affecting if a in positions}
-            if len(kept) == len(held):
-                continue
-            opened = sum(_opened_cost(a, a in stuck) for a in affecting if a not in positions)
-            closed = [i for i in range(len(held)) if i not in kept]
-            self.options.append((closed, opened, candidate))
-            if not affecting:
-                break  # nothing older can do better
+        self.options = []  # [(positions in `held` of what it closes, what it opens, release)]
+        newer = [target for target in targets if target[0].key > release.key]
+        if len(newer) > SHORTLIST:
+            least = nsmallest(SHORTLIST, [total for _, _, total in newer])[-1]
+            self._weigh([target for target in newer if target[2] <= least], held)
+        if not self.options:
+            self._weigh(newer, held)
+
+    def _weigh(self, targets, held):
+        for target, costs, total in targets:
+            closed = [i for i, a in enumerate(held) if a not in costs]
+            if closed:
+                if len(closed) < len(held):
+                    total -= sum([costs[a] for a in held if a in costs])
+                self.options.append((closed, total, target))
 
 
-class _Score:
-    """What each choice saves per unit of criticality, for every deployment that runs the same
-    release with the same fix-by days."""
-    __slots__ = ("choices", "deadlines", "start", "until", "savings")
+class _Group:
+    """The deployments that run one release of a package with the same fix-by days."""
+    __slots__ = ("choices", "deadlines", "deployments", "start", "until", "savings")
 
     def __init__(self, choices, deadlines):
         self.choices = choices
         self.deadlines = deadlines
-        self.start = self.until = 0
+        self.deployments = []
+        self.start = self.until = 0  # `savings` holds from the one day to before the other
+        self.savings = None
 
-    def on(self, day):
-        """[(saved, release)], the best first; on a tie, the newest first."""
-        if not self.start <= day < self.until:
-            self._update(day)
-        return self.savings
-
-    def _update(self, day):
+    def update(self, day):
+        """Set `savings`, [(saved per unit of criticality, release)], to what they are on `day`:
+        the best first and, on a tie, the newest."""
         # An exposure's cost is flat until its fix-by day enters the horizon, and flat again
         # once it is overdue. In between it changes every day.
         until = float("inf")
@@ -103,68 +109,127 @@ class _Score:
                 overdue = day - start
                 until = day + 1
             costs.append(weight * (HORIZON + (OVERDUE_FACTOR - 1) * overdue))
-        savings = [(sum(costs[i] for i in closed) - opened, release)
+        savings = [(sum([costs[i] for i in closed]) - opened, release)
                    for closed, opened, release in self.choices.options]
         if len(savings) > 1:
-            savings.sort(key=lambda option: -option[0])
+            savings.sort(key=_most_saved)
         self.start, self.until, self.savings = day, until, savings
 
 
-def _inputs(fleet):
-    """{package id: [(deployment, score)]} of the exposed packages that some release would help.
-    Good until the feed or a scan changes something. Windows, freezes and criticality are not
-    part of it: they are read for each plan.
-    """
-    shared = {}
-    inputs = {}
+def _most_saved(option):
+    return -option[0]
+
+
+def _groups(fleet):
+    """{package id: [group]} of the exposed packages that some release would help."""
+    groups = {}
+    by_package = {}
     for deployment in fleet.deployments.values():
         for id, held in deployment.exposures.items():
-            package, _, release = deployment.packages[id]
+            running = deployment.packages[id]
+            package, release = running.package, running.release
+            if package.targets is None:
+                package.targets, package.choices = _targets(package), {}
             choices = package.choices.get(release)
             if choices is None:
-                choices = package.choices[release] = _Choices(package, release)
+                choices = package.choices[release] = _Choices(package.targets, release)
             if choices.options:
-                deadlines = tuple(e.fix_by for e in held.values())
-                score = shared.get((choices, deadlines))
-                if score is None:
-                    score = shared[choices, deadlines] = _Score(choices, deadlines)
-                inputs.setdefault(id, []).append((deployment, score))
-    return inputs
+                key = choices, tuple([e.fix_by for e in held.values()])
+                group = groups.get(key)
+                if group is None:
+                    group = groups[key] = _Group(*key)
+                    by_package.setdefault(id, []).append(group)
+                group.deployments.append(deployment)
+    return by_package
+
+
+class _Inputs:
+    """What planning starts from. Good until the feed or a scan changes something. Windows,
+    freezes and criticality are not part of it: they are read for each plan.
+    """
+    def __init__(self, fleet):
+        self._groups = _groups(fleet)
+        self._rosters = {}  # what may be upgraded, for the last few different sets of deployments
+
+    def candidates(self, deployments, day):
+        """(the plain candidates, {package id: the others}) when these may be upgraded."""
+        key = tuple([(d, d.criticality) for d in deployments])
+        if key not in self._rosters:
+            if len(self._rosters) == 7:  # one for each day of a week without freezes
+                self._rosters.clear()
+            self._rosters[key] = self._roster(set(deployments))
+        plain, shared = self._rosters[key]
+        for candidates in plain, *shared.values():
+            for candidate in candidates:
+                group = candidate.group
+                if not group.start <= day < group.until:
+                    group.update(day)
+                candidate.savings = group.savings
+                candidate.saved, candidate.release = 0, None
+        return plain, shared
+
+    def _roster(self, upgradable):
+        plain, shared = [], {}
+        for id, groups in self._groups.items():
+            candidates = []
+            for group in groups:
+                members = [d for d in group.deployments if d in upgradable]
+                if members:
+                    candidates.append(_Candidate(id, group, members))
+            if is_plain(id):
+                plain += [single for c in candidates for single in c.split()]
+            elif candidates:
+                shared[id] = candidates
+        return plain, shared
 
 
 # Filling the slots ------------------------------------------------------------------------------
 
 class _Candidate:
-    """A deployment's exposed package, the upgrade planned for it so far and what that saves."""
-    __slots__ = ("deployment", "package", "savings", "release", "saved")
+    """Deployments that get the same upgrade of a package, if any: the one planned so far."""
+    __slots__ = ("package", "group", "deployments", "criticality", "own_slot",
+                 "savings", "saved", "release")
 
-    def __init__(self, deployment, package, savings):
-        self.deployment = deployment
+    def __init__(self, package, group, deployments, savings=None):
         self.package = package
+        self.group = group
+        self.deployments = deployments
+        self.criticality = sum([d.criticality for d in deployments])
+        self.own_slot = deployments[0].id if is_plain(package) else None
         self.savings = savings
-        self.release = None
-        self.saved = 0
-
-    def rank(self):
-        """Orders candidates by what their best upgrade saves, most first."""
-        saved, _ = self.savings[0]
-        return -saved * self.deployment.criticality, self.deployment.id, self.package
+        self.saved, self.release = 0, None
 
     def take(self, option):
         self.saved, self.release = option
 
+    def slot(self, release):
+        """What tells the slot of one upgrade from that of another."""
+        return self.package, self.own_slot or release.version
 
-def _best_shared(candidates):
-    """(what it saves on top of the plan so far, release) for the best next slot of a package."""
+    def split(self):
+        return [_Candidate(self.package, self.group, [d], self.savings) for d in self.deployments]
+
+
+def _ranks(candidates):
+    """Tuples that order candidates of one deployment by what their best upgrade saves, most
+    first. No two agree in deployment and package, so the candidates are never compared."""
+    return [(-c.savings[0][0] * c.criticality, c.deployments[0].id, c.package, c)
+            for c in candidates]
+
+
+def _next_shared(candidates):
+    """The next slot for a package: (what it saves on top of those before it, release)."""
     gains = {}
     for candidate in candidates:
-        criticality, already = candidate.deployment.criticality, candidate.saved
+        already = candidate.saved
         for saved, release in candidate.savings:
             if saved <= already:
                 break
-            gains[release] = gains.get(release, 0) + (saved - already) * criticality
-    release = max(gains, key=lambda r: (gains[r], r.key), default=None)
-    return gains.get(release, 0), release
+            gains[release] = gains.get(release, 0) + (saved - already) * candidate.criticality
+    if not gains:
+        return 0, None
+    release = max(gains, key=lambda release: (gains[release], release.key))
+    return gains[release], release
 
 
 def _share(candidates, release):
@@ -179,71 +244,78 @@ def _share(candidates, release):
                 break
 
 
-def _helpful(plain, shared, slots):
+def _releases(candidates):
+    return {c.release for c in candidates if c.release}
+
+
+def _fill(plain, shared, slots):
     """Fill up to `slots` slots with upgrades that save something. Returns how many it filled."""
     filled = 0
-    singles = nsmallest(slots, (c for c in plain if c.savings[0][0] > 0), key=_Candidate.rank)
+    singles = [rank for rank in nsmallest(slots, _ranks(plain)) if rank[0] < 0]
     singles.reverse()
-    groups = []
+    queue = []
     for package, candidates in shared.items():
-        gain, release = _best_shared(candidates)
+        gain, release = _next_shared(candidates)
         if release:
-            groups.append((-gain, package, release))
-    heapify(groups)
-    while filled < slots and (singles or groups):
-        if singles and (not groups or singles[-1].rank()[0] <= groups[0][0]):
-            single = singles.pop()
+            queue.append((-gain, package, release))
+    heapify(queue)
+    while filled < slots and (singles or queue):
+        if singles and (not queue or singles[-1][0] <= queue[0][0]):
+            single = singles.pop()[-1]
             single.take(single.savings[0])
             filled += 1
             continue
-        _, package, release = heappop(groups)
+        _, package, release = heappop(queue)
         candidates = shared[package]
-        before = _releases(candidates)
+        before = len(_releases(candidates))
         _share(candidates, release)
-        filled += len(_releases(candidates)) - len(before)
-        gain, release = _best_shared(candidates)
+        filled += len(_releases(candidates)) - before  # an earlier slot may have become empty
+        gain, release = _next_shared(candidates)
         if release:
-            heappush(groups, (-gain, package, release))
+            heappush(queue, (-gain, package, release))
     return filled
-
-
-def _releases(candidates):
-    return {c.release for c in candidates if c.release}
 
 
 def _harmless(deployments, taken, count):
     """Up to `count` upgrades from one release without known advisories to another, each of
     which takes a slot of its own."""
     found = []
+    best = {}
     for deployment in deployments:
         for id, running in deployment.packages.items():
             if len(found) == count:
                 return found
-            if running.release.affecting:
+            release = running.release
+            if release.affecting:
                 continue
-            clean = [r for r in running.package.upgrades_from(running.release) if not r.affecting]
-            if clean and _slot(deployment.id, id, clean[-1].version) not in taken:
-                taken.add(_slot(deployment.id, id, clean[-1].version))
-                candidate = _Candidate(deployment, id, [(0, clean[-1])])
-                candidate.take(candidate.savings[0])
-                found.append(candidate)
+            if release not in best:
+                newer = running.package.upgrades_from(release)
+                best[release] = next((r for r in reversed(newer) if not r.affecting), None)
+            if best[release]:
+                candidate = _Candidate(id, None, [deployment])
+                slot = candidate.slot(best[release])
+                if slot not in taken:
+                    taken.add(slot)
+                    candidate.take((0, best[release]))
+                    found.append(candidate)
     return found
 
 
-def _complete(deployments, candidates, free):
-    """Make a plan with `free` slots left one that may stop there (§1, rule 4).
+def _complete(candidates, deployments, free):
+    """What to add to a plan with `free` slots left, so that it may stop there (§1, rule 4).
 
     Such a plan has to close whatever it still can, even where that opens something worse. A full
     plan need not. So where harmless upgrades can fill it, or all but a few slots of it, take
     those and, for the rest, the ones that do the least harm.
     """
-    left = sorted((c for c in candidates if not c.release), key=_Candidate.rank)
+    left = [single for c in candidates if not c.release for single in c.split()]
     if not left:
         return []
-    taken = {_slot(c.deployment.id, c.package, c.release.version) for c in candidates if c.release}
+    left = [candidate for *_, candidate in sorted(_ranks(left))]
+    taken = {c.slot(c.release) for c in candidates if c.release}
     forced = []
     for candidate in left:
-        slot = _slot(candidate.deployment.id, candidate.package, candidate.savings[0][1].version)
+        slot = candidate.slot(candidate.savings[0][1])
         if slot not in taken:
             taken.add(slot)
             forced.append(candidate)
@@ -255,46 +327,32 @@ def _complete(deployments, candidates, free):
         harmless = []
     for candidate in left:
         candidate.take(candidate.savings[0])
-    return harmless
+    return harmless + left
 
 
 def plan(fleet, day, slots):
-    """The upgrades for `day`, as the API shows them, most valuable slot first."""
+    """The upgrades for `day`: [[package id, version, [deployment id]]], one item for each slot,
+    the one that saves the most first."""
     if not slots:
         return []
     if fleet.plan_inputs is None:
-        fleet.plan_inputs = _inputs(fleet)
-    deployments = [fleet.deployments[id] for id in fleet.deployment_order
-                   if fleet.deployments[id].upgradable_on(day)]
-    upgradable = set(deployments)
-    plain, shared = [], {}
-    for id, exposed in fleet.plan_inputs.items():
-        candidates = [_Candidate(deployment, id, score.on(day)) for deployment, score in exposed
-                      if deployment in upgradable]
-        if id.startswith("plain/"):
-            plain += candidates
-        elif candidates:
-            shared[id] = candidates
-    filled = _helpful(plain, shared, slots)
-    everything = plain + [c for candidates in shared.values() for c in candidates]
-    chosen = []
+        fleet.plan_inputs = _Inputs(fleet)
+    deployments = [d for d in fleet.deployments.values() if d.upgradable_on(day)]
+    plain, shared = fleet.plan_inputs.candidates(deployments, day)
+    filled = _fill(plain, shared, slots)
+    candidates = plain + [c for package in shared.values() for c in package]
+    chosen = [c for c in candidates if c.release]
     if filled < slots:
-        chosen = _complete(deployments, everything, slots - filled)
-    chosen += (c for c in everything if c.release)
-    return _in_order(fleet, chosen)
+        chosen += _complete(candidates, deployments, slots - filled)
+    return _by_slot(chosen)
 
 
-def _in_order(fleet, chosen):
+def _by_slot(chosen):
     slots = {}
     for candidate in chosen:
-        slot = _slot(candidate.deployment.id, candidate.package, candidate.release.version)
-        slots.setdefault(slot, []).append(candidate)
-    ranked = sorted(slots.items(), key=lambda item: (
-        -sum(c.saved * c.deployment.criticality for c in item[1]), item[0]))
-    upgrades = []
-    for _, candidates in ranked:
-        candidates.sort(key=lambda c: c.deployment.id)
-        package = fleet.packages[candidates[0].package]
-        upgrades += ({"deployment_id": c.deployment.id, "ecosystem": package.ecosystem,
-                      "package": package.name, "version": c.release.version} for c in candidates)
-    return upgrades
+        slots.setdefault(candidate.slot(candidate.release), []).append(candidate)
+    ranked = sorted([(-sum([c.saved * c.criticality for c in candidates]), slot, candidates)
+                     for slot, candidates in slots.items()])
+    return [[slot[0], candidates[0].release.version,
+             sorted([d.id for c in candidates for d in c.deployments])]
+            for _, slot, candidates in ranked]
