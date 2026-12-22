@@ -10,134 +10,84 @@ import re
 import sys
 from urllib.parse import parse_qs, unquote
 
-from . import journal as journals
 from . import planner, validation
+from .journal import FORMAT
+from .refusals import Invalid, NotFound, Refusal
 from .state import State, token_digest
+from .views import advisory_view, deployment_view, exposure_view, to_json
 
 DEFAULT_PAGE = 100
 MAX_PAGE = 500
 MAX_KEY_LENGTH = 200
 
 
-class Refusal(Exception):
-    def __init__(self, status, code, message):
-        super().__init__(message)
-        self.status = status
-        self.code = code
-        self.message = message
-
-
-def not_found(what):
-    return Refusal(404, "not_found", f"{what} does not exist")
-
-
-def invalid(message):
-    return Refusal(422, "validation_failed", message)
-
-
-def to_json(value):
-    return json.dumps(value, separators=(",", ":"))
-
-
 def error_body(refusal):
     return to_json({"error": {"code": refusal.code, "message": refusal.message}})
 
 
-# What the API shows ---------------------------------------------------------------------------
-
-def advisory_view(advisory):
-    return {"advisory_id": advisory.id, "package": advisory.package, "ranges": advisory.ranges,
-            "severity": advisory.severity, "likelihood": advisory.likelihood,
-            "published_day": advisory.published_day, "exploited_day": advisory.exploited_day}
-
-
-def deployment_view(deployment):
-    return {"deployment_id": deployment.id, "team_id": deployment.team_id,
-            "criticality": deployment.criticality, "windows": deployment.windows,
-            "packages": [{"package": name, "version": deployment.packages[name]}
-                         for name in sorted(deployment.packages)],
-            "last_scan_day": deployment.last_scan_day}
-
-
-def exposure_view(deployment, exposure, day):
-    advisory = exposure.advisory
-    return {"deployment_id": deployment.id, "advisory_id": advisory.id,
-            "package": advisory.package, "version": deployment.packages[advisory.package],
-            "opened_day": exposure.opened_day, "fix_by": exposure.fix_by,
-            "exploited": advisory.exploited_day is not None, "overdue": day > exposure.fix_by}
-
-
 # Changes --------------------------------------------------------------------------------------
 # Each takes the state, the id in the path and the checked body. It refuses, or returns the
-# state change to make, the status, and a function that gives the answer once it is made.
+# name and arguments of the change to make.
 
 def post_token(state, _, body):
-    subject = body["subject"]
-    if "team_id" in subject:
-        if subject["team_id"] not in state.fleet.teams:
-            raise not_found("the team")
-        caller = f"team:{subject['team_id']}"
-    else:
-        caller = subject["role"]
+    holder = body["holder"]
+    if "team_id" in holder and holder["team_id"] not in state.fleet.teams:
+        raise NotFound("the team")
     digest = token_digest(body["token"])
     if digest in state.tokens:
         raise Refusal(409, "token_taken", "a caller holds or has held this token")
-    change = ["give_token", {"day": body["day"], "caller": caller, "digest": digest}]
-    return change, 200, lambda: {"token": {**subject, "day": body["day"]}}
+    return "give_token", {"day": body["day"], "holder": holder, "digest": digest}
 
 
 def post_release(state, _, body):
     if state.fleet.is_released(body["package"], body["version"]):
         raise Refusal(409, "already_released", "this version of the package is released")
-    return ["release", body], 201, lambda: {"release": {
-        "package": body["package"], "version": body["version"], "day": body["day"]}}
+    return "release", body
 
 
 def post_advisory(state, _, body):
-    advisory_id = body["advisory_id"]
-    if advisory_id in state.fleet.advisories:
+    if body["advisory_id"] in state.fleet.advisories:
         raise Refusal(409, "already_exists", "the advisory is already published")
-    return ["publish", body], 201, lambda: {
-        "advisory": advisory_view(state.fleet.advisories[advisory_id])}
+    return "publish", body
 
 
 def post_exploited(state, advisory_id, body):
-    advisory = state.fleet.advisories[advisory_id]
-    if advisory.exploited_day is not None:
+    if state.fleet.advisories[advisory_id].exploited_day is not None:
         raise Refusal(409, "already_exploited", "the advisory is already flagged")
-    change = ["flag_exploited", {**body, "advisory_id": advisory_id}]
-    return change, 200, lambda: {"advisory": advisory_view(advisory)}
+    return "flag_exploited", {**body, "advisory_id": advisory_id}
 
 
 def post_scan(state, deployment_id, body):
-    for name, version in body["packages"].items():
+    packages = body["packages"]
+    for name, version in packages.items():
         if not state.fleet.is_released(name, version):
             raise Refusal(409, "unknown_release", f"{name} {version} has not been released")
-    change = ["scan", {**body, "deployment_id": deployment_id}]
-    return change, 200, lambda: {
-        "deployment": deployment_view(state.fleet.deployments[deployment_id])}
+    # Most of a scan repeats the one before it: journal only the difference.
+    running = state.fleet.deployments[deployment_id].packages
+    return "scan", {
+        "day": body["day"], "deployment_id": deployment_id,
+        "changed": {name: version for name, version in packages.items()
+                    if running.get(name) != version},
+        "gone": [name for name in running if name not in packages]}
 
 
 def post_change(state, deployment_id, body):
-    change = ["change", {**body, "deployment_id": deployment_id}]
-    return change, 200, lambda: {
-        "deployment": deployment_view(state.fleet.deployments[deployment_id])}
+    return "change", {**body, "deployment_id": deployment_id}
 
 
 def post_plan(state, _, body):
     if body["day"] in state.fleet.plans:
         raise Refusal(409, "already_planned", "this day already has a plan")
-    upgrades = planner.plan(state.fleet, body["day"], body["slots"])
-    return ["record_plan", {**body, "upgrades": upgrades}], 201, lambda: {
-        "plan": state.fleet.plans[body["day"]]}
+    return "record_plan", {**body, "upgrades": planner.plan(state.fleet, **body)}
 
 
 # Reads ----------------------------------------------------------------------------------------
 
 def visible_to(caller):
-    if caller == "ops":
-        return lambda deployment: True
-    return lambda deployment: caller == f"team:{deployment.team_id}"
+    """Which deployments the caller may know about: a team's own, or for the others all."""
+    if caller.startswith("team:"):
+        return lambda deployment: caller == f"team:{deployment.team_id}"
+    return lambda deployment: True
 
 
 def get_deployment(state, caller, deployment_id, query):
@@ -158,18 +108,18 @@ def get_exposures(state, caller, _, query):
     if "deployment_id" in query:
         only = fleet.deployments.get(query["deployment_id"])
         if only is None or not visible(only):
-            raise not_found("the deployment")
+            raise NotFound("the deployment")
         visible = lambda deployment: deployment is only
     limit = DEFAULT_PAGE
     if "limit" in query:
         if not re.fullmatch("[1-9][0-9]{0,2}", query["limit"]) or int(query["limit"]) > MAX_PAGE:
-            raise invalid(f"limit must be an integer from 1 to {MAX_PAGE}")
+            raise Invalid(f"limit must be an integer from 1 to {MAX_PAGE}")
         limit = int(query["limit"])
     after = None
     if "after" in query:
         after = tuple(query["after"].split("/"))
         if len(after) != 2 or not all(map(validation.IDENTIFIER.fullmatch, after)):
-            raise invalid("after must be <deployment_id>/<advisory_id>")
+            raise Invalid("after must be <deployment_id>/<advisory_id>")
     page, has_more = fleet.exposures_page(visible, after, limit)
     return {"exposures": [exposure_view(deployment, exposure, fleet.day)
                           for deployment, exposure in page],
@@ -229,18 +179,13 @@ def fingerprint(raw):
 class Service:
     def __init__(self, journal):
         self._journal = journal
-        self._state = State()
-        for entry in journal.read():
-            self._state.apply(entry)
+        self._state = State.replay(journal.entries())
 
     def handle(self, request):
         """The (status, JSON text or None) that answers a request."""
         try:
             return self._dispatch(request)
         except Refusal as refusal:
-            return refusal.status, error_body(refusal)
-        except validation.Invalid as problem:
-            refusal = invalid(str(problem))
             return refusal.status, error_body(refusal)
 
     def _dispatch(self, request):
@@ -255,7 +200,7 @@ class Service:
             if path_id is not None:
                 break
         else:
-            raise not_found("the endpoint")
+            raise NotFound("the endpoint")
 
         caller = self._authenticate(request.headers.get("authorization", ""))
         if caller.partition(":")[0] not in route.callers:
@@ -279,12 +224,11 @@ class Service:
     def _locate(self, route, caller, path_id):
         """Refuse an id in the path that does not exist as far as the caller may know."""
         if route.id_kind == "advisory_id" and path_id not in self._state.fleet.advisories:
-            raise not_found("the advisory")
+            raise NotFound("the advisory")
         if route.id_kind == "deployment_id":
             deployment = self._state.fleet.deployments.get(path_id)
-            if deployment is None or (caller.startswith("team:")
-                                      and not visible_to(caller)(deployment)):
-                raise not_found("the deployment")
+            if deployment is None or not visible_to(caller)(deployment):
+                raise NotFound("the deployment")
 
     # Changes and their retries ----------------------------------------------------------------
 
@@ -296,39 +240,31 @@ class Service:
         key = request.headers.get("idempotency-key", "")
         usable_key = 1 <= len(key) <= MAX_KEY_LENGTH
         known = self._state.replies.get((caller, key))
-        request_print = fingerprint(request.body)
-        change = view = None
+        reply = {"caller": caller, "key": key, "path": path,
+                 "fingerprint": fingerprint(request.body)}
+        change = None
         try:
             self._locate(route, caller, path_id)
             body = route.parse(validation.parse_json(request.body))
             if not usable_key:
-                raise invalid(f"Idempotency-Key must be 1 to {MAX_KEY_LENGTH} characters")
+                raise Invalid(f"Idempotency-Key must be 1 to {MAX_KEY_LENGTH} characters")
             if known:
-                if (known["path"], known["fingerprint"]) != (path, request_print):
+                if (known.path, known.fingerprint) != (path, reply["fingerprint"]):
                     raise Refusal(409, "idempotency_key_reuse",
                                   "the key was used for a different request")
-                return known["status"], known["body"]
+                return known.status, known.body
             if body["day"] < self._state.fleet.day:
                 raise Refusal(409, "stale_time",
                               "day is lower than the highest day already accepted")
-            change, status, view = route.action(self._state, path_id, body)
-        except validation.Invalid as problem:
-            refusal = invalid(str(problem))
-        except Refusal as error:
-            refusal = error
-
-        if change:
-            self._state.apply({"change": change, "reply": None})
-            text = to_json(view())
-        else:
-            status, text = refusal.status, error_body(refusal)
+            change = route.action(self._state, path_id, body)
+        except Refusal as refusal:
             if known or not usable_key:
-                return status, text
-        reply = {"caller": caller, "key": key, "path": path, "fingerprint": request_print,
-                 "status": status, "body": text}
-        self._state.apply({"change": None, "reply": reply})
-        self._save({"change": change, "reply": reply})
-        return status, text
+                raise
+            reply.update(status=refusal.status, body=error_body(refusal))
+        entry = {"change": change, "reply": reply}
+        remembered = self._state.apply(entry)
+        self._save(entry)
+        return remembered.status, remembered.body
 
     def _save(self, entry):
         try:
@@ -344,22 +280,19 @@ class Service:
         if (method, path) == ("POST", "/_test/reset"):
             body = validation.reset(validation.parse_json(raw))
             tokens = {caller: token_digest(token) for caller, token in body["tokens"].items()}
-            self._replace([{"change": ["reset", {**body, "tokens": tokens}], "reply": None}])
+            self._replace([{"change": ("reset", {**body, "tokens": tokens}), "reply": None}])
             return 204, None
         if (method, path) == ("GET", "/_test/export"):
             return 200, self._journal.export()
         if (method, path) == ("POST", "/_test/import"):
-            entries = journals.exported_entries(validation.parse_json(raw))
-            if entries is None:
-                raise invalid("this is not a document the service exported")
-            self._replace(entries)
+            document = validation.exported(validation.parse_json(raw), FORMAT)
+            self._replace(document["entries"], document["seal"])
             return 204, None
-        raise not_found("the endpoint")
+        raise NotFound("the endpoint")
 
-    def _replace(self, entries):
+    def _replace(self, entries, seal=None):
         """Start over from other entries: all of them, or no change at all."""
-        state = State()
-        for entry in entries:
-            state.apply(entry)
-        self._journal.replace(entries)
-        self._state = state
+        if self._journal.draft(entries) != seal and seal is not None:
+            raise Invalid("this is not a document the service exported")
+        self._state = State.replay(entries)
+        self._journal.adopt_draft()

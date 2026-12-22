@@ -5,6 +5,7 @@ state changes, they never refuse (callers check first), and they depend on nothi
 arguments, so replaying the same calls rebuilds the same fleet.
 """
 from bisect import bisect_left, bisect_right, insort
+from operator import itemgetter
 
 from .versions import parse
 
@@ -24,7 +25,7 @@ def days_to_fix(severity):
 
 class Advisory:
     __slots__ = ("id", "package", "ranges", "severity", "likelihood",
-                 "published_day", "exploited_day", "_bounds")
+                 "published_day", "exploited_day", "days_to_fix", "_bounds")
 
     def __init__(self, id, package, ranges, severity, likelihood, published_day):
         self.id = id
@@ -34,8 +35,14 @@ class Advisory:
         self.likelihood = likelihood
         self.published_day = published_day
         self.exploited_day = None
+        self.days_to_fix = days_to_fix(severity)
         self._bounds = [tuple(r[end] and parse(r[end]) for end in ("introduced", "fixed"))
                         for r in ranges]
+
+    @property
+    def weight(self):
+        """What an exposure to it weighs per unit of criticality, before it is overdue."""
+        return self.severity * (1 if self.exploited_day is None else EXPLOITED_FACTOR)
 
     def contains(self, version):
         version = parse(version)
@@ -46,22 +53,29 @@ class Advisory:
 
 class Package:
     """A package's releases in version order, and the advisories containing each of them."""
-    __slots__ = ("versions", "affecting", "advisories")
+    __slots__ = ("versions", "affecting", "advisories", "best_releases")
 
     def __init__(self):
         self.versions = []
-        self.affecting = {}  # released version -> [Advisory]
+        self.affecting = {}  # released version -> [Advisory], in publication order
         self.advisories = []
+        self.best_releases = {}  # the planner's answers, good until something here changes
 
     def add_release(self, version):
+        self.best_releases.clear()
         insort(self.versions, version, key=parse)
         self.affecting[version] = [a for a in self.advisories if a.contains(version)]
 
     def add_advisory(self, advisory):
+        self.best_releases.clear()
         self.advisories.append(advisory)
         for version, affecting in self.affecting.items():
             if advisory.contains(version):
                 affecting.append(advisory)
+
+    def flag_exploited(self, advisory, day):
+        self.best_releases.clear()
+        advisory.exploited_day = day
 
     def newer_than(self, version):
         return self.versions[bisect_right(self.versions, parse(version), key=parse):]
@@ -73,7 +87,7 @@ class Exposure:
     def __init__(self, advisory, opened_day):
         self.advisory = advisory
         self.opened_day = opened_day
-        self.fix_by = opened_day + days_to_fix(advisory.severity)
+        self.fix_by = opened_day + advisory.days_to_fix
 
 
 class Deployment:
@@ -87,9 +101,14 @@ class Deployment:
         self.windows = windows
         self.packages = {}  # package name -> version
         self.last_scan_day = None
-        self.exposures = {}  # advisory id -> Exposure
+        self.exposures = {}  # package name -> {advisory id: Exposure}, if it has any
         self._tally = None
         self._tally_day = None
+
+    def open_exposures(self):
+        """[(advisory id, Exposure)] in advisory order."""
+        return sorted((item for held in self.exposures.values() for item in held.items()),
+                      key=itemgetter(0))
 
     def touch(self):
         """Forget the cached tally after a change to anything it counts."""
@@ -98,17 +117,18 @@ class Deployment:
     def tally(self, day):
         """(open, overdue, exploited, risk) of the open exposures on `day`."""
         if self._tally is None or self._tally_day != day:
-            overdue = exploited = risk = 0
-            for exposure in self.exposures.values():
-                weight = exposure.advisory.severity
-                if exposure.advisory.exploited_day is not None:
-                    exploited += 1
-                    weight *= EXPLOITED_FACTOR
-                if day > exposure.fix_by:
-                    overdue += 1
-                    weight *= OVERDUE_FACTOR
-                risk += weight
-            self._tally = (len(self.exposures), overdue, exploited, risk * self.criticality)
+            count = overdue = exploited = risk = 0
+            for held in self.exposures.values():
+                count += len(held)
+                for exposure in held.values():
+                    weight = exposure.advisory.weight
+                    if exposure.advisory.exploited_day is not None:
+                        exploited += 1
+                    if day > exposure.fix_by:
+                        overdue += 1
+                        weight *= OVERDUE_FACTOR
+                    risk += weight
+            self._tally = (count, overdue, exploited, risk * self.criticality)
             self._tally_day = day
         return self._tally
 
@@ -153,27 +173,35 @@ class Fleet:
         for deployment in self.deployments.values():
             version = deployment.packages.get(package)
             if version is not None and advisory.contains(version):
-                deployment.exposures[advisory_id] = Exposure(advisory, day)
+                held = deployment.exposures.setdefault(package, {})
+                held[advisory_id] = Exposure(advisory, day)
                 deployment.touch()
 
     def flag_exploited(self, day, advisory_id):
         self.advance(day)
-        self.advisories[advisory_id].exploited_day = day
+        advisory = self.advisories[advisory_id]
+        self.packages[advisory.package].flag_exploited(advisory, day)
         for deployment in self.deployments.values():
-            if advisory_id in deployment.exposures:
+            if advisory_id in deployment.exposures.get(advisory.package, ()):
                 deployment.touch()
 
-    def scan(self, day, deployment_id, packages):
-        """Replace what the deployment runs. An exposure that holds before and after stays open."""
+    def scan(self, day, deployment_id, changed, gone=()):
+        """Take over what a scan reports, given as its difference from the one before: the
+        packages now at another version and those no longer there. An exposure that holds
+        before and after stays open."""
         self.advance(day)
         deployment = self.deployments[deployment_id]
-        before = deployment.exposures
-        after = {}
-        for name, version in packages.items():
-            for advisory in self.packages[name].affecting[version]:
-                after[advisory.id] = before.get(advisory.id) or Exposure(advisory, day)
-        deployment.packages = packages
-        deployment.exposures = after
+        for name in gone:
+            del deployment.packages[name]
+            deployment.exposures.pop(name, None)
+        for name, version in changed.items():
+            deployment.packages[name] = version
+            before = deployment.exposures.pop(name, {})
+            affecting = self.packages[name].affecting[version]
+            if affecting:
+                deployment.exposures[name] = {
+                    advisory.id: before.get(advisory.id) or Exposure(advisory, day)
+                    for advisory in affecting}
         deployment.last_scan_day = day
         deployment.touch()
 
@@ -215,11 +243,10 @@ class Fleet:
             deployment = self.deployments[deployment_id]
             if not deployment.exposures or not visible(deployment):
                 continue
-            ids = sorted(deployment.exposures)
-            if deployment_id == after_deployment:
-                ids = ids[bisect_right(ids, after_advisory):]
-            for advisory_id in ids:
+            for advisory_id, exposure in deployment.open_exposures():
+                if deployment_id == after_deployment and advisory_id <= after_advisory:
+                    continue
                 if len(page) == limit:
                     return page, True
-                page.append((deployment, deployment.exposures[advisory_id]))
+                page.append((deployment, exposure))
         return page, False

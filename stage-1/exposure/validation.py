@@ -2,6 +2,7 @@
 import json
 import re
 
+from .refusals import Invalid
 from .versions import is_version, parse
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -13,10 +14,6 @@ MAX_DAY = 10 ** 4000
 
 MAX_RANGES = 10
 MAX_SLOTS = 1000
-
-
-class Invalid(Exception):
-    """The request breaks a rule of its format; the message says which."""
 
 
 def _reject_constant(name):
@@ -129,11 +126,11 @@ def token(body):
         _object(body, "the body", ("role", "token", "day"))
         if body["role"] not in ("feed", "scanner"):
             raise Invalid("role must be feed or scanner")
-        subject = {"role": body["role"]}
+        holder = {"role": body["role"]}
     else:
         _object(body, "the body", ("team_id", "token", "day"))
-        subject = {"team_id": _match(IDENTIFIER, body["team_id"], "team_id")}
-    return {"day": _day(body["day"]), "subject": subject, "token": _token(body["token"], "token")}
+        holder = {"team_id": _match(IDENTIFIER, body["team_id"], "team_id")}
+    return {"day": _day(body["day"]), "holder": holder, "token": _token(body["token"], "token")}
 
 
 def release(body):
@@ -201,3 +198,12 @@ def change(body):
 def plan(body):
     _object(body, "the body", ("day", "slots"))
     return {"day": _day(body["day"]), "slots": _integer(body["slots"], "slots", 0, MAX_SLOTS)}
+
+
+def exported(body, format):
+    """The outside of an exported document. Its seal vouches for what is inside."""
+    _object(body, "the document", ("format", "seal", "entries"))
+    if body["format"] != format or type(body["seal"]) is not str:
+        raise Invalid("this is not a document the service exported")
+    _list(body["entries"], "entries")
+    return body
