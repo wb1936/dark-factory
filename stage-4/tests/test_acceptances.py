@@ -85,6 +85,19 @@ class Acceptances(GraphCase):
         self.assertEqual(self.get("/deployments/d1")["deployment"]["last_scan_day"], 0)
         self.assertEqual(self.post("/_test/import", self.get("/_test/export"))[0], 204)
 
+    def test_staggered_expiry_rejoins_a_shared_plan_on_each_deployment(self):
+        self.release("heron p", "1", "2")
+        self.publish("A", "heron p", None, "2", 90)
+        self.post("/deployments/d2/changes", {"day": 0, "windows": [0, 3]})
+        for d, until in (("d1", 3), ("d2", 7)):
+            self.scan(d, 0, {"heron p": "1"})
+            self.assertEqual(self.accept(0, until, deployment=d)[0], 201)
+        self.assertEqual(self.plan(0, 2), [])
+        self.assertEqual(self.plan(3, 2), [])
+        self.assertEqual(self.plan(7, 2), [("d1", "p", "2")])
+        self.assertEqual(self.plan(10, 2), [("d1", "p", "2"), ("d2", "p", "2")])
+        self.assertEqual(self.post("/_test/import", self.get("/_test/export"))[0], 204)
+
     def test_one_accepted_advisory_does_not_exempt_other_goals_or_block_helpers(self):
         self.release("heron app", "1")
         self.publish_release("heron app", "2", edge("lib", "3"))

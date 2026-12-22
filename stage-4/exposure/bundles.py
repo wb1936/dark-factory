@@ -80,7 +80,16 @@ class Catalog:
         # from any closing witness: staying allows every neighbour the move allowed, and
         # uses no slot. Actual upgrade targets (and their distinct shared slots) are kept.
         self.start = {}
+        self.equivalent = {}
         for releases in self.versions.values():
+            # Once a goal has restricted the candidates to actual fixes, options with
+            # identical incident masks and slot cost have the same feasible completions.
+            # Skip the entire mask at once rather than iterating every equivalent version.
+            classes = defaultdict(int)
+            for release in releases:
+                classes[self.links[release]] |= self.bit[release]
+            for release in releases:
+                self.equivalent[release] = classes[self.links[release]]
             representative = None
             for release in reversed(releases):
                 if (representative is None or release.affecting != representative.affecting or
@@ -96,8 +105,9 @@ class Catalog:
                       choices & ~shared & ~safe):
             while group:
                 bit = group & -group
-                yield self.versions[p][bit.bit_length() - 1], int(not (shared & bit))
-                group ^= bit
+                release = self.versions[p][bit.bit_length() - 1]
+                yield release, int(not (shared & bit))
+                group &= ~self.equivalent[release]
 
 
 class Inventory:
@@ -353,13 +363,17 @@ class Inputs:
         self.package_for = {a.id: a.package_id for a in fleet.advisories.values()}
         # Only the last (greatest) until for a pair can matter to a future plan. A new
         # acceptance invalidates Inputs; advancing beyond an until changes the roster key.
-        deadlines = {e.fix_by for d in fleet.deployments.values() for e in d.active()}
-        deadlines.update(spans[-1][1] for d in fleet.deployments.values()
-                         for spans in d.acceptances.values())
+        self.changes = {}
+        deadlines = set()
+        for deployment in fleet.deployments.values():
+            days = {e.fix_by for e in deployment.active()}
+            days.update(spans[-1][1] for spans in deployment.acceptances.values())
+            self.changes[deployment] = sorted(days)
+            deadlines.update(days)
         self.deadlines = sorted(deadlines)
         self.cache = {}
-        self.interval = None
         self.gains = {}
+        self.prepared = {}
 
     def inventory(self, deployment, day, fixed=()):
         starts = self.catalog.start
@@ -401,10 +415,17 @@ class Inputs:
         if key not in self.cache:
             if len(self.cache) >= 14:
                 self.cache.clear()
-            if interval != self.interval:
-                self.interval = interval
-                self.gains.clear()
-            eligible = [(d, self.inventory(d, day)) for d, _ in roster if d.exposures]
+            eligible = []
+            for deployment, _ in roster:
+                if not deployment.exposures:
+                    continue
+                local = bisect_left(self.changes[deployment], day)
+                prepared = self.prepared.get(deployment)
+                if prepared is None or prepared[0] != local:
+                    inventory = self.inventory(deployment, day)
+                    prepared = self.prepared[deployment] = (local, inventory)
+                    self.gains.pop(deployment, None)
+                eligible.append((deployment, prepared[1]))
             self.cache[key] = self._choose(eligible, roster, day, slots)
         return self.cache[key]
 
@@ -429,8 +450,11 @@ class Inputs:
         # Coalesce equal all-shareable bundles across deployments before ranking by risk/slot.
         groups = {}
         for deployment, inventory in eligible:
-            gains = self.gains.setdefault(deployment, {})
-            accepted = self.accepted(deployment, day)
+            # A deadline or acceptance expiring on a different deployment may change the
+            # winning bundle, but cannot change this deployment's own unit savings.
+            if deployment not in self.gains:
+                self.gains[deployment] = self.accepted(deployment, day), {}
+            accepted, gains = self.gains[deployment]
             for bundle, plain in inventory.proposals_by_bundle():
                 if bundle not in gains:
                     gains[bundle] = _gain(deployment, bundle, day, accepted)
