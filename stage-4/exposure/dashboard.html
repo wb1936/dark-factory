@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exposure · Fleet operations</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f3f5f8; --surface: #ffffff; --raised: #f8f9fb; --line: #d3d9e2; --control: #7b8798;
+  --ink: #10151d; --soft: #4a5565; --accent: #0a58c2; --on-accent: #ffffff;
+  --exploited: #a80f1b; --on-exploited: #ffffff; --exploited-row: #fdf0f0;
+  --overdue: #ffdf9e; --on-overdue: #4d2c00; --overdue-ink: #8a4b00;
+  --open: #e4e9f1; --on-open: #263345;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0d1117; --surface: #161c25; --raised: #1b222d; --line: #303a48; --control: #7f8da1;
+    --ink: #eef2f7; --soft: #aab5c4; --accent: #7fb2ff; --on-accent: #081425;
+    --exploited: #ff8b8b; --on-exploited: #2b0205; --exploited-row: #2a171c;
+    --overdue: #f3c063; --on-overdue: #2e1c00; --overdue-ink: #f3c063;
+    --open: #2b3646; --on-open: #dbe4f0;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.45 system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+.frame { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+h1, h2, p { margin: 0; }
+
+header { background: var(--surface); border-bottom: 1px solid var(--line); }
+header .frame {
+  display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between;
+  gap: 16px 32px; padding-block: 18px;
+}
+h1 { font-size: 22px; line-height: 1.2; letter-spacing: -.01em; }
+h1 + p { color: var(--soft); margin-top: 2px; }
+
+form { display: flex; align-items: end; gap: 8px; }
+label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+input, select, button {
+  height: 40px; border: 1px solid var(--control); border-radius: 6px; padding: 0 12px;
+  background: var(--surface); color: inherit; font: inherit;
+}
+input { width: 260px; -webkit-text-security: disc; }
+select { min-width: 176px; }
+button { font-weight: 600; cursor: pointer; white-space: nowrap; }
+button:hover:enabled { border-color: var(--ink); }
+button[type=submit] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button[type=submit]:hover { filter: brightness(1.1); }
+button:disabled { color: var(--soft); border-color: var(--line); cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+main.frame { padding-block: 24px 56px; }
+.message {
+  border: 1px solid var(--exploited); border-left-width: 6px; border-radius: 6px;
+  background: var(--surface); padding: 12px 16px; margin-bottom: 20px; font-weight: 600;
+}
+
+.summary {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.7fr);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  margin: 0 0 28px; overflow: hidden;
+}
+.summary div { padding: 16px 20px; border-left: 1px solid var(--line); }
+.summary div:first-child { border-left: 0; }
+dt { color: var(--soft); font-size: 13px; font-weight: 600; }
+dd {
+  margin: 4px 0 0; font-size: 30px; font-weight: 650; line-height: 1.15; letter-spacing: -.01em;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+dd span + span { margin-left: .2em; }  /* groups of three digits; the text stays one number */
+.risk { background: var(--raised); }
+.is-exploited dd { color: var(--exploited); }
+.is-overdue dd { color: var(--overdue-ink); }
+
+.bar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 24px; }
+.bar h2 { font-size: 18px; }
+.bar p { color: var(--soft); min-height: 1.45em; }
+.controls { display: flex; align-items: end; gap: 8px; }
+
+.table {
+  margin-top: 14px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 10px; overflow: hidden;
+}
+.row {
+  display: grid; gap: 4px 16px; align-items: baseline; padding: 10px 20px;
+  grid-template-columns: 1.3fr 1.3fr 1.6fr 1.2fr 1.3fr 104px;
+}
+.row > * { min-width: 0; overflow-wrap: anywhere; }
+.heads {
+  background: var(--raised); color: var(--soft); font-size: 13px; font-weight: 600;
+  border-bottom: 1px solid var(--line);
+}
+.rows { min-height: 1px; transition: opacity .15s .15s; }
+[aria-busy=true] .rows, [aria-busy=true] dd { opacity: .55; }
+.rows .row + .row { border-top: 1px solid var(--line); }
+.rows .row:hover { background: var(--raised); }
+.rows .row.exploited { background: var(--exploited-row); box-shadow: inset 4px 0 var(--exploited); }
+.deployment, .package { font-weight: 600; }
+.version, .due { font-variant-numeric: tabular-nums; }
+.due small { color: var(--soft); font-size: 13px; margin-left: 6px; }
+.overdue .due small, .exploited .due small.late { color: var(--overdue-ink); font-weight: 600; }
+.state {
+  justify-self: start; border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 650;
+  background: var(--open); color: var(--on-open);
+}
+.overdue .state { background: var(--overdue); color: var(--on-overdue); }
+.exploited .state { background: var(--exploited); color: var(--on-exploited); }
+.empty { padding: 32px 20px; color: var(--soft); text-align: center; }
+.welcome {
+  margin-top: 14px; border: 1px dashed var(--control); border-radius: 10px; padding: 48px 24px;
+  text-align: center; color: var(--soft);
+}
+
+@media (max-width: 860px) {
+  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary div { border-left: 0; border-top: 1px solid var(--line); }
+  .summary div:nth-child(-n+2) { border-top: 0; }
+  .summary div:nth-child(even) { border-left: 1px solid var(--line); }
+  .summary .risk { grid-column: 1 / -1; border-left: 0; }
+}
+@media (max-width: 680px) {
+  .frame { padding-inline: 16px; }
+  form, .token, .controls { width: 100%; }
+  .token, .controls > div { flex: 1; }
+  input, select { width: 100%; min-width: 0; }
+  .heads { display: none; }
+  .rows .row { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; }
+  .deployment { order: 1; }
+  .state { order: 2; justify-self: end; }
+  .package { order: 3; font-weight: 400; }
+  .due { order: 4; text-align: right; }
+  .due::before { content: "due " / ""; color: var(--soft); }
+  .advisory { order: 5; }
+  .version { order: 6; text-align: right; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="frame">
+    <div>
+      <h1>Exposure</h1>
+      <p>Fleet operations</p>
+    </div>
+    <form id="access">
+      <div class="token">
+        <label for="token">Ops token</label>
+        <input id="token" type="text" data-testid="dashboard-token" autocomplete="off"
+               autocapitalize="off" spellcheck="false">
+      </div>
+      <button type="submit" data-testid="dashboard-open">Open</button>
+    </form>
+  </div>
+</header>
+
+<main class="frame" id="main">
+  <p class="message" role="alert" data-testid="dashboard-error" id="refused" hidden></p>
+  <p class="message" role="alert" data-testid="dashboard-problem" id="problem" hidden></p>
+
+  <dl class="summary" id="summary" hidden>
+    <div><dt>Day</dt><dd data-testid="summary-day"></dd></div>
+    <div><dt>Open exposures</dt><dd data-testid="summary-open-exposures"></dd></div>
+    <div data-alarm="is-overdue"><dt>Overdue</dt><dd data-testid="summary-overdue"></dd></div>
+    <div data-alarm="is-exploited"><dt>Exploited</dt><dd data-testid="summary-exploited-open"></dd></div>
+    <div class="risk"><dt>Risk on this day</dt><dd data-testid="summary-risk"></dd></div>
+  </dl>
+
+  <section aria-labelledby="title">
+    <div class="bar">
+      <div>
+        <h2 id="title">Open exposures</h2>
+        <p id="status" role="status"></p>
+      </div>
+      <div class="controls">
+        <div>
+          <label for="ecosystem">Ecosystem</label>
+          <select id="ecosystem" data-testid="exposures-ecosystem" autocomplete="off">
+            <option value="">Every ecosystem</option>
+            <option value="plain">plain</option>
+            <option value="wren">wren</option>
+            <option value="heron">heron</option>
+            <option value="crane">crane</option>
+          </select>
+        </div>
+        <button type="button" data-testid="dashboard-refresh" id="refresh" disabled>Refresh</button>
+      </div>
+    </div>
+    <p class="welcome" id="welcome">Enter the ops token and choose Open to see the fleet.</p>
+    <div class="table" id="table" role="table" aria-labelledby="title" hidden>
+      <div role="rowgroup">
+        <div class="row heads" role="row">
+          <span role="columnheader">Deployment</span>
+          <span role="columnheader">Advisory</span>
+          <span role="columnheader">Package</span>
+          <span role="columnheader">Version</span>
+          <span role="columnheader">Fix by day</span>
+          <span role="columnheader">State</span>
+        </div>
+      </div>
+      <div class="rows" id="rows" role="rowgroup" data-testid="exposures"></div>
+      <p class="empty" id="empty" hidden></p>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const ROWS = 50;
+const element = id => document.getElementById(id);
+const metric = name => document.querySelector(`[data-testid="summary-${name}"]`);
+const METRICS = {
+  day: metric("day"), open_exposures: metric("open-exposures"), overdue: metric("overdue"),
+  exploited_open: metric("exploited-open"), risk: metric("risk"),
+};
+
+class NotOps extends Error {}
+
+let latest = null;   // the read whose result may be shown; a newer one replaces it
+let showing = false; // whether the page shows the fleet, or is about to
+
+async function get(path, signal) {
+  // A header carries bytes, so send the token's UTF-8 ones.
+  const token = String.fromCharCode(...new TextEncoder().encode(element("token").value));
+  let headers;
+  try {
+    headers = new Headers({ Authorization: `Bearer ${token}` });
+  } catch {
+    throw new NotOps();  // no caller can send this, so it is nobody's token
+  }
+  const response = await fetch(path, { headers, cache: "no-store", signal });
+  if (response.status === 401 || response.status === 403) throw new NotOps();
+  if (!response.ok) throw new Error(`the service answered ${response.status}`);
+  // Keep integers as text: they are exact, however large, and no value contains this pattern.
+  return JSON.parse((await response.text()).replace(/:(\d+)(?=[,}])/g, ':"$1"'));
+}
+
+function clear() {
+  showing = false;
+  for (const value of Object.values(METRICS)) value.replaceChildren();
+  element("rows").replaceChildren();
+  for (const id of ["summary", "table", "empty", "welcome", "refused", "problem"]) {
+    element(id).hidden = true;
+  }
+  element("status").textContent = "";
+}
+
+function fail(id, message) {
+  clear();
+  element(id).textContent = message;
+  element(id).hidden = false;
+}
+
+/** Read the fleet with the token and the ecosystem in the controls, and show it. */
+async function read() {
+  latest?.abort();
+  const mine = latest = new AbortController();
+  const ecosystem = element("ecosystem").value;
+  showing = true;
+  element("main").setAttribute("aria-busy", "true");
+  element("status").textContent = "Reading the fleet…";
+  try {
+    const summary = await get("/summary", mine.signal);
+    const page = await get(
+      `/exposures?limit=${ROWS}` + (ecosystem && `&ecosystem=${ecosystem}`), mine.signal);
+    if (mine === latest) show(summary, page, ecosystem);
+  } catch (error) {
+    if (mine !== latest) return;
+    if (error instanceof NotOps) fail("refused", "This is not the ops token. Check it and open again.");
+    else fail("problem", `The fleet could not be read: ${error.message}. Try again.`);
+  } finally {
+    if (mine === latest) element("main").removeAttribute("aria-busy");
+  }
+}
+
+function show(summary, page, ecosystem) {
+  clear();
+  showing = true;
+  for (const [field, value] of Object.entries(METRICS)) {
+    const groups = summary[field].match(/\d{1,3}(?=(\d{3})*$)/g);
+    value.replaceChildren(...groups.map(digits => part("span", "", digits)));
+    const alarm = value.parentElement.dataset.alarm;
+    if (alarm) value.parentElement.classList.toggle(alarm, summary[field] !== "0");
+  }
+  const rows = page.exposures.map(exposure => row(exposure, summary.day));
+  element("rows").replaceChildren(...rows);
+  const where = ecosystem ? ` in ${ecosystem}` : "";
+  element("empty").textContent = `No open exposures${where}.`;
+  element("empty").hidden = rows.length > 0;
+  element("status").textContent = page.has_more
+    ? `The first ${rows.length}${where}, by deployment and advisory. There are more.`
+    : rows.length ? `All ${rows.length}${where}, by deployment and advisory.` : "";
+  element("summary").hidden = element("table").hidden = false;
+  element("refresh").disabled = false;
+}
+
+function part(tag, className, text, testid) {
+  const made = document.createElement(tag);
+  if (className) made.className = className;
+  if (testid) made.dataset.testid = testid;
+  made.textContent = text;
+  return made;
+}
+
+function row(exposure, day) {
+  const testid = `exposure-${exposure.deployment_id}/${exposure.advisory_id}`;
+  const state = exposure.exploited ? "exploited" : exposure.overdue ? "overdue" : "open";
+  const made = part("div", `row ${state}`, "", testid);
+  const due = part("span", "due", "");
+  const left = BigInt(exposure.fix_by) - BigInt(day);
+  due.append(part("span", "", exposure.fix_by, `${testid}-due`),
+             part("small", left < 0n ? "late" : "", inDays(left)));
+  made.append(
+    part("span", "deployment", exposure.deployment_id),
+    part("span", "advisory", exposure.advisory_id),
+    part("span", "package", `${exposure.ecosystem} ${exposure.package}`, `${testid}-package`),
+    part("span", "version", exposure.version, `${testid}-version`),
+    due,
+    part("span", "state", state, `${testid}-state`));
+  made.setAttribute("role", "row");
+  for (const cell of made.children) cell.setAttribute("role", "cell");
+  return made;
+}
+
+function inDays(left) {
+  if (left === 0n) return "today";
+  const days = left < 0n ? -left : left;
+  const text = days > 9999n ? "over 9999 days" : days === 1n ? "1 day" : `${days} days`;
+  return left < 0n ? `${text} late` : `in ${text}`;
+}
+
+element("access").addEventListener("submit", event => {
+  event.preventDefault();
+  clear();  // whoever holds this token may not be allowed to see what is on the page
+  read();
+});
+element("refresh").addEventListener("click", read);
+element("ecosystem").addEventListener("change", () => {
+  if (!showing) return;
+  element("rows").replaceChildren();  // these are not the chosen ecosystem's
+  element("empty").hidden = true;
+  read();
+});
+</script>
+</body>
+</html>
