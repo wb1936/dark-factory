@@ -1,4 +1,5 @@
 """The rules that are easiest to break, checked through `Service.handle` without a network."""
+import hashlib
 import json
 import os
 import sys
@@ -154,6 +155,26 @@ class Exposures(ServiceCase):
 
 
 class Plans(ServiceCase):
+    def test_reused_scores_follow_deadlines_and_changes(self):
+        self.release("a", "1.0.0", "2.0.0")
+        self.release("b", "1.0.0", "2.0.0")
+        self.publish("A", "a", None, "2.0.0", 70)
+        self.scan("d1", 0, a="1.0.0", b="1.0.0")
+        self.publish("B", "b", None, "2.0.0", 80, day=10)
+        self.assertEqual(self.plan(14, 1), [("d1", "b", "2.0.0")])
+        # A's 14-day cost starts rising on day 18; B's is still flat.
+        self.assertEqual(self.plan(21, 1), [("d1", "a", "2.0.0")])
+        self.release("a", "3.0.0", day=21)
+        self.assertEqual(self.plan(24, 1), [("d1", "a", "3.0.0")])
+        self.post("/advisories/B/exploited", {"day": 24}, "feed")
+        self.assertEqual(self.plan(28, 1), [("d1", "b", "2.0.0")])
+        self.scan("d1", 28, a="1.0.0", b="2.0.0")
+        self.post("/deployments/d1/changes", {"day": 28, "windows": [1]})
+        self.assertEqual(self.plan(29, 1), [("d1", "a", "3.0.0")])
+        self.publish("C", "a", "3.0.0", None, 100, day=29)
+        self.assertEqual(self.plan(36, 1), [("d1", "a", "2.0.0")])
+        self.assertEqual(self.plan(42, 1), [])
+
     def test_only_deployments_with_a_window_that_day_are_upgraded(self):
         self.release("libz", "1.9.0", "1.10.0")
         self.publish("A1", "libz", None, "1.10.0", 50)
@@ -182,6 +203,25 @@ class Plans(ServiceCase):
 
 
 class Recovery(ServiceCase):
+    def test_invalid_history_is_atomic_even_with_matching_checksum(self):
+        self.release("p", "1.0.0")
+        self.scan("d1", 1, p="1.0.0")
+        original = self.get("/_test/export")
+        entries = original["entries"]
+        impossible = self.get("/_test/export")["entries"]
+        impossible[-1]["change"][1]["changed"]["p"] = "9.0.0"
+        for history in ([{"change": ["unknown", {}], "reply": None}],
+                        [{"change": ["reset", {}], "reply": None}],
+                        entries + entries[:1], entries + entries[-1:], impossible):
+            encoded = b"".join(json.dumps(item, sort_keys=True, separators=(",", ":")).encode()
+                               + b"\n" for item in history)
+            document = {**original, "entries": history, "seal": hashlib.sha256(encoded).hexdigest()}
+            self.refused(self.post("/_test/import", document), 422, "validation_failed")
+            self.assertEqual(self.get("/_test/export"), original)
+            self.assertEqual(self.get("/summary")["day"], 1)
+        self.restart()
+        self.assertEqual(self.get("/_test/export"), original)
+
     def test_a_line_cut_short_by_a_kill_is_dropped(self):
         self.release("libz", "1.0.0")
         with open(self.path, "ab") as journal:

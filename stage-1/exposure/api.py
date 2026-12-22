@@ -10,7 +10,7 @@ import re
 import sys
 from urllib.parse import parse_qs, unquote
 
-from . import planner, validation
+from . import planner, transfer, validation
 from .journal import FORMAT
 from .refusals import Invalid, NotFound, Refusal
 from .state import State, token_digest
@@ -292,7 +292,15 @@ class Service:
 
     def _replace(self, entries, seal=None):
         """Start over from other entries: all of them, or no change at all."""
-        if self._journal.draft(entries) != seal and seal is not None:
+        try:
+            actual = self._journal.draft(entries)
+        except (ValueError, RecursionError):
+            raise Invalid("this is not a document the service exported") from None
+        if seal is None:  # reset: the server built this entry
+            replacement = State.replay(entries)
+        elif actual != seal:
             raise Invalid("this is not a document the service exported")
-        self._state = State.replay(entries)
+        else:
+            replacement = transfer.restore(entries, MAX_KEY_LENGTH)
         self._journal.adopt_draft()
+        self._state = replacement

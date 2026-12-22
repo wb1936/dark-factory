@@ -41,6 +41,7 @@ python -m unittest discover tests
 | `fleet.py` | releases, advisories, deployments and exposures |
 | `planner.py` | which upgrades go on a plan |
 | `journal.py` | the file that outlives the process, and export |
+| `transfer.py` | consistency checks while restoring an exported journal |
 
 **One request at a time.** A request is handled from start to finish on one thread, so concurrent
 requests and retries need no locks.
@@ -56,10 +57,17 @@ are stored as SHA-256 digests.
 including one for an invalid body or an unknown id. Only `401` and `403` are not.
 
 **Export** is the journal wrapped in one JSON document with a digest. Import checks the digest,
-replays the entries, and only then replaces the state.
+then validates each entry against a separate replay of the history so far, including scan
+deltas, stored plans and replies. Only a complete replay replaces the journal and live state.
+The digest checks integrity, not who created the document.
 
 **Plans.** For each exposed package that can be upgraded today, the planner picks the release that
 leaves the least weight behind over the next 14 days, counting exposures the upgrade would newly
 open, and ranks upgrades by the weight they save. When a plan with free slots would be forced to
 make an upgrade that does more harm than good (§1, rule 4), it fills the slots with upgrades
 between unaffected releases instead, if there are enough of them.
+
+Plans reuse the same release options and scores across deployments that run the same package
+and version with identical fix-by dates. Scores expire when the horizon changes their value.
+Feed and inventory changes invalidate the inputs; windows and criticality are read each day.
+These caches are never part of a journal or export.

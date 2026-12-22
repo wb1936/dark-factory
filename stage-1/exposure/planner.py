@@ -8,6 +8,8 @@ An exposure counts for its weight summed over the next `HORIZON` days, so one th
 become overdue already matters today. One that an upgrade would open and that no newer release
 closes again counts for `STUCK_HORIZON` days, because it cannot be put right soon.
 """
+from heapq import nsmallest
+
 from .fleet import OVERDUE_FACTOR
 
 HORIZON = 14
@@ -30,56 +32,112 @@ def _opened_cost(advisory, stuck):
     return _cost(advisory, _overdue_days(advisory.days_to_fix, horizon), horizon)
 
 
-def _best_release(package, version, overdue):
-    """(cost saved per unit of criticality, release) for the best newer release that closes at
-    least one open exposure, the newest on a tie; None when no newer release closes any.
-
-    `overdue` holds the overdue days of the exposures `version` has, in publication order.
+class _Choices:
+    """Newer releases that close something, newest first. The cost of opening new
+    exposures does not depend on today's date. Only the costs of those closed do.
     """
-    held = {advisory: _cost(advisory, days)
-            for advisory, days in zip(package.affecting[version], overdue)}
-    best = left_by_best = None
-    stuck = None  # the advisories containing every release from the candidate to the newest
-    for candidate in reversed(package.newer_than(version)):
-        affecting = package.affecting[candidate]
-        stuck = set(affecting) if stuck is None else stuck.intersection(affecting)
-        kept = left = 0
-        for advisory in affecting:
-            if advisory in held:
-                kept += 1
-                left += held[advisory]
+    def __init__(self, package, version):
+        self.options = []
+        held = package.affecting[version]
+        self.weights = [a.weight for a in held]
+        positions = {a: i for i, a in enumerate(held)}
+        stuck = None
+        for candidate in reversed(package.newer_than(version)):
+            affecting = package.affecting[candidate]
+            stuck = set(affecting) if stuck is None else stuck.intersection(affecting)
+            kept = {positions[a] for a in affecting if a in positions}
+            if len(kept) == len(held):
+                continue
+            opened = sum(_opened_cost(a, a in stuck) for a in affecting if a not in positions)
+            closed = [i for i in range(len(held)) if i not in kept]
+            self.options.append((closed, opened, candidate))
+            if not affecting:
+                break  # nothing older can do better
+
+
+class _Score:
+    __slots__ = ("choices", "deadlines", "start", "until", "saved", "release")
+
+    def __init__(self, choices, deadlines):
+        self.choices = choices
+        self.deadlines = deadlines
+        self.start = self.until = 0
+
+    def update(self, day):
+        """Share an exact score among deployments with the same fix-by dates. A
+        deadline's contribution is flat before and after its HORIZON-day ramp.
+        """
+        until = float('inf')
+        costs = []
+        for deadline, weight in zip(self.deadlines, self.choices.weights):
+            start = deadline - HORIZON + 1
+            if day <= start:
+                overdue = 0
+                until = min(until, start + 1)
+            elif day > deadline:
+                overdue = HORIZON
             else:
-                left += _opened_cost(advisory, advisory in stuck)
-        if kept < len(held) and (best is None or left < left_by_best):
-            best, left_by_best = candidate, left
-        if not affecting:
-            break  # nothing older can do better
-    return None if best is None else (sum(held.values()) - left_by_best, best)
+                overdue = day - start
+                until = day + 1
+            costs.append(weight * (HORIZON + (OVERDUE_FACTOR - 1) * overdue))
+        best = None
+        for closed, opened, release in self.choices.options:
+            saved = sum(costs[i] for i in closed) - opened
+            if best is None or saved > best[0]:
+                best = saved, release
+        self.start, self.until = day, until
+        self.saved, self.release = best
 
 
-def _closing_upgrades(fleet, deployments, day):
-    """(cost saved, deployment id, package, release) for each exposed package that has a
-    release to go to, best first."""
-    upgrades = []
-    for deployment in deployments:
+def _inputs(fleet):
+    """Compile once between inventory/feed changes. A score depends only on
+    the package, running version and fixed deadlines in publication order.
+    Windows and criticality are read live, so metadata changes need no rebuild.
+    """
+    shared = {}
+    rows = []
+    for deployment in fleet.deployments.values():
+        items = []
         for name, held in deployment.exposures.items():
             package = fleet.packages[name]
-            # A scan and a publication both add exposures in publication order.
-            overdue = [_overdue_days(exposure.fix_by - day, HORIZON) for exposure in held.values()]
-            case = (deployment.packages[name], tuple(overdue))
-            if case not in package.best_releases:
-                package.best_releases[case] = _best_release(package, *case)
-            if package.best_releases[case]:
-                saved, release = package.best_releases[case]
-                upgrades.append((-saved * deployment.criticality, deployment.id, name, release))
-    upgrades.sort()
-    return [(-negated, *rest) for negated, *rest in upgrades]
+            version = deployment.packages[name]
+            choices = package.best_releases.get(version)
+            if choices is None:
+                choices = package.best_releases[version] = _Choices(package, version)
+            if choices.options:
+                deadlines = tuple(e.fix_by for e in held.values())
+                key = choices, deadlines
+                if key not in shared:
+                    shared[key] = _Score(choices, deadlines)
+                items.append((name, shared[key]))
+        rows.append((deployment, items))
+    return rows
 
 
-def _harmless_upgrades(fleet, deployments, count):
+def _closing_upgrades(fleet, day, slots):
+    if fleet.plan_inputs is None:
+        fleet.plan_inputs = _inputs(fleet)
+    upgrades = []
+    weekday = day % 7
+    for deployment, items in fleet.plan_inputs:
+        if weekday not in deployment.windows:
+            continue
+        criticality, did = deployment.criticality, deployment.id
+        for name, score in items:
+            if not score.start <= day < score.until:
+                score.update(day)
+            upgrades.append((-score.saved * criticality, did, name, score.release))
+    return [(-cost, dep, name, release)
+            for cost, dep, name, release in nsmallest(slots, upgrades)]
+
+
+def _harmless_upgrades(fleet, day, count):
     """Up to `count` upgrades from one release without known advisories to another."""
     upgrades = []
-    for deployment in deployments:
+    for did in fleet.deployment_order:
+        deployment = fleet.deployments[did]
+        if day % 7 not in deployment.windows:
+            continue
         for name, version in deployment.packages.items():
             if len(upgrades) == count:
                 return upgrades
@@ -94,15 +152,15 @@ def _harmless_upgrades(fleet, deployments, count):
 
 def plan(fleet, day, slots):
     """The upgrades for `day`, most valuable first."""
-    deployments = [fleet.deployments[deployment_id] for deployment_id in fleet.deployment_order
-                   if day % 7 in fleet.deployments[deployment_id].windows]
-    upgrades = _closing_upgrades(fleet, deployments, day)[:slots]
+    if not slots:
+        return []
+    upgrades = _closing_upgrades(fleet, day, slots)
 
     # A plan with free slots must close whatever it can, even where that opens something worse.
     # A full plan need not, so fill the plan with harmless upgrades instead when there are enough.
     helpful = [upgrade for upgrade in upgrades if upgrade[0] >= 0]
     if len(helpful) < len(upgrades):
-        harmless = _harmless_upgrades(fleet, deployments, slots - len(helpful))
+        harmless = _harmless_upgrades(fleet, day, slots - len(helpful))
         if len(helpful) + len(harmless) == slots:
             upgrades = helpful + harmless
     return [{"deployment_id": deployment_id, "package": name, "version": release}

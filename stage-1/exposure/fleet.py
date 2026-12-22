@@ -141,6 +141,7 @@ class Fleet:
         self.deployment_order = []
         self.packages = {}
         self.advisories = {}
+        self.plan_inputs = None  # planner snapshot; invalidated by inventory or feed changes
         self.plans = {}  # day -> the plan, as the API shows it
 
     # Changes ------------------------------------------------------------------------------
@@ -163,10 +164,12 @@ class Fleet:
 
     def release(self, day, package, version):
         self.advance(day)
+        self.plan_inputs = None
         self._package(package).add_release(version)
 
     def publish(self, day, advisory_id, package, ranges, severity, likelihood):
         self.advance(day)
+        self.plan_inputs = None
         advisory = Advisory(advisory_id, package, ranges, severity, likelihood, day)
         self.advisories[advisory_id] = advisory
         self._package(package).add_advisory(advisory)
@@ -179,6 +182,7 @@ class Fleet:
 
     def flag_exploited(self, day, advisory_id):
         self.advance(day)
+        self.plan_inputs = None
         advisory = self.advisories[advisory_id]
         self.packages[advisory.package].flag_exploited(advisory, day)
         for deployment in self.deployments.values():
@@ -191,6 +195,8 @@ class Fleet:
         before and after stays open."""
         self.advance(day)
         deployment = self.deployments[deployment_id]
+        if changed or gone:
+            self.plan_inputs = None
         for name in gone:
             del deployment.packages[name]
             deployment.exposures.pop(name, None)
