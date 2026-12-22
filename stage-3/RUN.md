@@ -1,7 +1,7 @@
-# Exposure, stage 2
+# Exposure, stage 3
 
-An HTTP service that tracks what an organization's deployments run, which advisories they are
-exposed to, and which upgrades to make each day, with a dashboard for the operations team.
+An HTTP service for tracking software, tracing exposure through dependencies and planning
+compatible upgrades across a fleet. Operations can also read earlier fleet states.
 Python 3.12, standard library only.
 
 ## Run
@@ -25,7 +25,7 @@ State lives in the container's `/data`, so it survives `docker restart` and `doc
 by `docker start`, but not `docker rm`. To keep it longer, mount a volume there that the user
 `exposure` can write to.
 
-## Upgrade from stage 1
+## Upgrade from stage 1 or 2
 
 Export from the old service and import into the new one:
 
@@ -35,6 +35,30 @@ curl -fsS -X POST --data-binary @fleet.json http://new-host:8080/_test/import
 ```
 
 An import replaces everything the new service holds. A document it refuses changes nothing.
+Older releases have no requirements. Retrying an old request with its key repeats the original
+status and body, not a response in the new format. Keep exports private: they contain fleet
+history and token digests. The test control endpoints are unauthenticated; use a trusted network.
+
+## Dependencies and history
+
+A feed can send `POST /releases` with, for example:
+
+```json
+{"package":"app","ecosystem":"heron","version":"2.0","day":3,
+ "requires":[{"package":"lib","range":{"introduced":"1.1","fixed":"2"}}]}
+```
+
+This release needs `heron lib` in `[1.1, 2)`. The field is optional on input, and an empty list
+in a new release response when omitted. Requirements do not prevent a scan reporting a broken
+installation. Each exposure's `via` lists the installed roots that reach its package, even
+through an unsatisfied edge. A cycle without a route from a root has an empty list.
+
+Use `?as_of=3` on `GET /summary`, `GET /exposures` or `GET /deployments/{id}` for the end of
+day 3. Exposure filtering and pagination still apply. The current day includes every change
+accepted so far, and another change that day can alter its answer. A plan alone is not a scan.
+The latest accepted day is the upper bound. The lower bound is zero for a new fleet or direct
+stage-1 import. A stage-2 import sets it to the latest day accepted by stage 2, not a future
+freeze endpoint or a refused request's day. A stage-3 transfer preserves this bound.
 
 ## Test
 
@@ -56,8 +80,9 @@ to it with their answers.
 | `validation.py` | the format of request bodies |
 | `versions.py` | how each ecosystem writes and orders versions |
 | `state.py` | the fleet, the tokens and the remembered responses, changed one journal entry at a time |
-| `fleet.py` | releases, advisories, deployments, freezes and exposures |
-| `planner.py` | which upgrades go on a plan |
+| `fleet.py` | installed release graph, deployments, historical views and exposure lifetimes |
+| `planner.py` | dependency-free plans and planner dispatch |
+| `bundles.py` | simultaneous upgrades, shared slots and dependency-aware plan validation |
 | `journal.py` | the file that outlives the process, and export |
 | `transfer.py` | consistency checks while restoring an exported journal |
 
@@ -83,18 +108,36 @@ then validates each entry against a separate replay of the history so far, inclu
 deltas, stored plans and replies. Only a complete replay replaces the journal and live state.
 The digest checks integrity, not who created the document.
 
-**Stage-1 history.** The entries of a stage-1 document stay as they are. A marker after them says
-where this service took over. Replay reads the entries before it as changes to plain packages and
-answers them as stage 1 did, without `ecosystem`, so old responses are repeated exactly, also
-after a restart or another export. A stage-1 `/data` directory is taken over the same way.
+**History.** Journal markers distinguish stages, including an upgrade through both earlier
+services. A restart rebuilds the same indexes as a live run. The first change on a new day to
+a deployment's inventory, open exposures or configuration captures its prior view; same-day
+changes update the live view. Binary search selects a snapshot even for large gaps between
+days. Exploitation and overdue flags use the requested day. Opening dates are shared only when
+the advisory and day match. The dashboard continues to show the latest state.
 
-**Plans.** An upgrade is worth the weight it saves over the next 14 days, less that of exposures it
+**Plans without requirements.** An upgrade is worth the weight it saves over the next 14 days, less that of exposures it
 would newly open. The planner fills one slot after the other with whatever saves the most on top of
 the slots before it: a plain upgrade, or one release of another package for every deployment it
 helps. When a plan with free slots would have to make an upgrade that does more harm than good (§1,
 rule 4), it fills those slots with upgrades between unaffected releases instead, if there are
 enough of them. What it works out about releases and deployments is kept until the feed or a scan
 changes it, and is never part of a journal or export.
+
+**Plans with requirements.** Each installed package can stay at its scanned version or move
+to a newer, available release. Release masks encode both outgoing requirements and constraints
+from clients. Fixing one target narrows its neighbours' choices; if a neighbour cannot stay,
+the planner branches on its remaining choices, including client versions that drop a
+requirement. This checks only requirements incident to upgraded packages. Cycles can be
+upgraded together. The search remembers equivalent failed subproblems, but has exponential
+worst-case cost on highly constrained graphs.
+
+If all fixes fit together without introducing exposures, no ranking is necessary. Otherwise
+the planner groups identical shareable bundles and ranks them by today's net risk reduction
+per slot, including the cost of new exposures on helpers. It can fill remaining slots with
+safe alternatives instead of opening worse exposures. With spare capacity it searches again
+for any additional legal closing set, taking the actual targets and already shared slots into
+account. A transfer checks feasibility and spare capacity independently of ranking. These
+policies do not claim optimal quarter loss.
 
 **Dashboard.** The page reads `GET /summary` and `GET /exposures` with the token in its field, which
 it keeps in memory only. It shows nothing until both succeed and clears everything when one fails.

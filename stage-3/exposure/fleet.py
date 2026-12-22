@@ -5,6 +5,7 @@ state changes, they never refuse (callers check first), and they depend on nothi
 arguments, so replaying the same calls rebuilds the same fleet.
 """
 from bisect import bisect_left, bisect_right, insort
+from collections import OrderedDict
 from itertools import chain
 from operator import attrgetter, itemgetter
 
@@ -12,6 +13,7 @@ from .versions import order_key
 
 EXPLOITED_FACTOR = 10
 OVERDUE_FACTOR = 5
+INDEXED_VIEWS = 600  # two full-fleet reads, not one sorted page and root graph per scan
 
 
 def days_to_fix(severity):
@@ -159,7 +161,7 @@ class Snapshot:
     Exploitation is derived from the advisory timestamp at read time, never its current weight.
     """
     __slots__ = ("id", "team_id", "criticality", "windows", "packages", "last_scan_day",
-                 "_active", "_tally", "_tally_day", "_via")
+                 "_active", "_tally", "_via", "_page")
 
     def __init__(self, id, team_id, criticality, windows):
         self.id = id
@@ -169,7 +171,7 @@ class Snapshot:
         self.packages = {}
         self.last_scan_day = None
         self._active = ()
-        self._tally = self._tally_day = self._via = None
+        self._tally = self._via = self._page = None
 
     def via(self, package):
         """Sorted distinct roots reaching this package, even through unmet requirements.
@@ -199,28 +201,49 @@ class Snapshot:
     def active(self):
         return self._active
 
-    def open_exposures(self):
-        """[(advisory id, Exposure)] in advisory order."""
-        return sorted(((e.advisory.id, e) for e in self.active()), key=itemgetter(0))
-
-    def tally(self, day):
-        """(open, overdue, exploited, risk) of the open exposures on `day`."""
-        if self._tally is None or self._tally_day != day:
+    def open_exposures(self, ecosystem):
+        """Apply the filter before sorting. Keep just the last index per historical view."""
+        if self._page is None or self._page[0] != ecosystem:
             active = self.active()
-            overdue = exploited = risk = 0
-            for exposure in active:
-                advisory = exposure.advisory
-                weight = advisory.severity
-                if advisory.exploited_day is not None and advisory.exploited_day <= day:
-                    exploited += 1
-                    weight *= EXPLOITED_FACTOR
-                if day > exposure.fix_by:
-                    overdue += 1
-                    weight *= OVERDUE_FACTOR
-                risk += weight
-            self._tally = (len(active), overdue, exploited, risk * self.criticality)
-            self._tally_day = day
-        return self._tally
+            if ecosystem is not None:
+                if not any(item.package.ecosystem == ecosystem for item in self.packages.values()):
+                    return ()
+                active = (e for e in active if e.advisory.ecosystem == ecosystem)
+            self._page = (ecosystem, sorted(active, key=attrgetter("advisory.id")))
+        return self._page[1]
+
+    def tally(self, day, common):
+        """Risk per unit of criticality only changes at exploitation or overdue boundaries
+        within one snapshot. Also share a tally across identical exposure sets in this read.
+        """
+        if self._tally is None or not self._tally[0] <= day < self._tally[1]:
+            active = self.active()
+            tally = common.get(active)
+            if tally is None:
+                first, stop = 0, float("inf")
+                overdue = exploited = risk = 0
+                for exposure in active:
+                    advisory = exposure.advisory
+                    weight = advisory.severity
+                    when = advisory.exploited_day
+                    if when is not None:
+                        if when <= day:
+                            exploited += 1
+                            weight *= EXPLOITED_FACTOR
+                            first = max(first, when)
+                        else:
+                            stop = min(stop, when)
+                    if day > exposure.fix_by:
+                        overdue += 1
+                        weight *= OVERDUE_FACTOR
+                        first = max(first, exposure.fix_by + 1)
+                    else:
+                        stop = min(stop, exposure.fix_by + 1)
+                    risk += weight
+                tally = common[active] = first, stop, len(active), overdue, exploited, risk
+            self._tally = tally
+        _, _, count, overdue, exploited, risk = self._tally
+        return count, overdue, exploited, risk * self.criticality
 
 
 class Deployment(Snapshot):
@@ -243,7 +266,7 @@ class Deployment(Snapshot):
         return self._active
 
     def touch(self):
-        self._tally = self._active = None
+        self._tally = self._active = self._page = None
 
     def changing(self, day):
         """Save the preceding view only on the first mutation of a new day. A second scan
@@ -274,6 +297,7 @@ class Fleet:
         self.has_requirements = False
         self.keep_history = True
         self._latest_open = {}  # coalesce simultaneous openings across deployments
+        self._recent_views = OrderedDict()
 
     # Changes ------------------------------------------------------------------------------
 
@@ -392,8 +416,9 @@ class Fleet:
 
     def summary(self, day):
         totals = [0, 0, 0, 0]
+        common = {}
         for deployment in self.deployments.values():
-            for i, value in enumerate(deployment.at(day).tally(day)):
+            for i, value in enumerate(deployment.at(day).tally(day, common)):
                 totals[i] += value
         open_exposures, overdue, exploited, risk = totals
         return {"day": day, "open_exposures": open_exposures, "overdue": overdue,
@@ -411,10 +436,17 @@ class Fleet:
             if not visible(deployment):
                 continue
             deployment = deployment.at(day)
-            for advisory_id, exposure in deployment.open_exposures():
-                if deployment_id == after_deployment and advisory_id <= after_advisory:
-                    continue
-                if ecosystem and exposure.advisory.ecosystem != ecosystem:
+            # Only derived indexes expire. The historical inventory and exposure lifetimes
+            # remain available even if operators page through every day in the quarter.
+            if deployment in self._recent_views:
+                self._recent_views.move_to_end(deployment)
+            else:
+                self._recent_views[deployment] = None
+                if len(self._recent_views) > INDEXED_VIEWS:
+                    old, _ = self._recent_views.popitem(last=False)
+                    old._page = old._via = None
+            for exposure in deployment.open_exposures(ecosystem):
+                if deployment_id == after_deployment and exposure.advisory.id <= after_advisory:
                     continue
                 if len(page) == limit:
                     return page, True

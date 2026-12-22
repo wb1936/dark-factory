@@ -53,6 +53,24 @@ class Past(GraphCase):
         self.restart()
         check()
 
+    def test_latest_read_does_not_seal_the_day(self):
+        self.release("p", "1.0.0")
+        self.publish("A", "p", None, None, 90)
+        for d in ("d1", "d2"):
+            self.scan(d, 0, p="1.0.0")
+        self.assertEqual(self.get("/summary?as_of=0")["risk"], 720)
+        self.assertEqual(len(self.get("/exposures?as_of=0")["exposures"]), 2)
+        self.post("/advisories/A/exploited", {"day": 0}, "feed")
+        self.assertEqual(self.get("/summary?as_of=0")["risk"], 7200)
+        self.scan("d2", 0)
+        self.assertEqual(self.get("/summary?as_of=0")["risk"], 2700)
+        self.publish("B", "p", None, None, 40, day=7)
+        self.assertEqual(len(self.get("/exposures?as_of=0")["exposures"]), 1)
+        self.assertEqual(len(self.get("/exposures?as_of=7")["exposures"]), 2)
+        self.release("q", "1.0.0", day=8)
+        for day, risk in ((8, 13620), (0, 2700), (7, 2820), (8, 13620)):
+            self.assertEqual(self.get(f"/summary?as_of={day}")["risk"], risk)
+
     def test_read_day_validation_after_visibility_and_paging(self):
         for route in ("/summary", "/exposures", "/deployments/d1"):
             for bad in ("", "-1", "1", "1.0", "null", "0x0", "no", "9" * 5000):

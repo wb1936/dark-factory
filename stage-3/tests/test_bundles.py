@@ -69,6 +69,37 @@ class Bundles(GraphCase):
         self.restart()
         self.assertEqual(self.get("/_test/export"), before)
 
+    def test_harmless_alternative_avoids_a_new_exploited_exposure(self):
+        for name in ("lib", "support", "unsafe", "alpha", "beta"):
+            self.release(f"heron {name}", "1")
+        self.publish_release("heron lib", "2", edge("support", "2"))
+        self.publish_release("heron unsafe", "2", edge("ghost"))
+        for name in ("support", "alpha", "beta"):
+            self.release(f"heron {name}", "2")
+        self.publish("A", "heron lib", None, "2", 10)
+        self.publish("B", "heron support", "2", None, 100)
+        self.post("/advisories/B/exploited", {"day": 0}, "feed")
+        self.scan("d1", 0, {f"heron {p}": "1" for p in ("lib", "support", "unsafe", "alpha", "beta")})
+        self.assertEqual(sorted(self.plan(0, 2)), [("d1", "alpha", "2"), ("d1", "beta", "2")])
+        # A transfer must validate even an upgrade inside an equivalent run of versions.
+        self.assertEqual(self.post("/_test/import", self.get("/_test/export"))[0], 204)
+        self.assertEqual(sorted(self.plan(3, 3)), [("d1", "lib", "2"), ("d1", "support", "2")])
+
+    def test_changed_weights_and_scans_invalidate_proposals(self):
+        for p in ("a", "b"):
+            self.release(p, "1.0.0")
+            self.publish_release(p, "2.0.0", edge("support"))
+        self.release("support", "1.0.0")
+        self.scan("d1", 0, a="1.0.0", b="1.0.0", support="1.0.0")
+        self.publish("A", "a", None, "2.0.0", 90)
+        self.publish("B", "b", None, "2.0.0", 95, day=3)
+        self.assertEqual(self.plan(3, 1), [("d1", "b", "2.0.0")])
+        self.assertEqual(self.plan(10, 1), [("d1", "a", "2.0.0")])
+        self.post("/advisories/B/exploited", {"day": 10}, "feed")
+        self.assertEqual(self.plan(14, 1), [("d1", "b", "2.0.0")])
+        self.scan("d1", 14, a="1.0.0", b="1.0.0")
+        self.assertEqual(self.plan(17, 1), [])
+
     def test_already_paid_slot_frees_a_joint_close(self):
         self.release("heron lib", "1", "2")
         self.release("heron app", "1")

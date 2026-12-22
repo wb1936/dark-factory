@@ -75,6 +75,18 @@ class Catalog:
                 forbidden ^= toggle
                 start = stop
         self.links = {r: tuple(edges.items()) for r, edges in self.links.items()}
+        # Treat a contiguous run with identical incident constraints and advisories as one
+        # *starting* point. Moving within it closes nothing. Such a move can be omitted
+        # from any closing witness: staying allows every neighbour the move allowed, and
+        # uses no slot. Actual upgrade targets (and their distinct shared slots) are kept.
+        self.start = {}
+        for releases in self.versions.values():
+            representative = None
+            for release in reversed(releases):
+                if (representative is None or release.affecting != representative.affecting or
+                        self.links[release] != self.links[representative]):
+                    representative = release
+                self.start[release] = representative
 
     def ordered(self, p, choices, paid):
         """Prefer an already shared slot and releases free of all known advisories."""
@@ -89,22 +101,24 @@ class Catalog:
 
 
 class Inventory:
-    """Shared by deployments reporting the same set of semantic versions."""
-    def __init__(self, catalog, deployment):
+    """Shared by deployments with the same choices, regardless of advisory deadlines."""
+    def __init__(self, catalog, packages, starts):
         self.catalog = catalog
         self.stay, self.domains, self.goals = {}, {}, {}
-        for p, running in deployment.packages.items():
-            here = self.stay[p] = catalog.bit[running.release]
+        for p, release in zip(packages, starts):
+            here = self.stay[p] = catalog.bit[release]
             newer = catalog.available[p] & -(here << 1)
             self.domains[p] = newer | here
-            if newer and running.release.affecting:
+            if newer and release.affecting:
                 # To close at least one, move outside the intersection of the open advisories.
                 all_still_open = newer
-                for advisory in running.release.affecting:
+                for advisory in release.affecting:
                     all_still_open &= catalog.affected[advisory]
                 if newer != all_still_open:
                     self.goals[p] = newer ^ all_still_open
         self.proposals = {}
+        self._complete = None
+        self._bundles = None
 
     def _fix(self, domains, pending, p, release):
         bit = self.catalog.bit[release]
@@ -143,13 +157,21 @@ class Inventory:
             return None
         narrowed = domains.copy()
         narrowed[p] = choices
-        return self._search(narrowed, {p}, room, paid)
+        return self._search(narrowed, {p}, room, paid, set())
 
-    def _search(self, domains, pending, room, paid):
+    def _search(self, domains, pending, room, paid, failed):
         if not pending:
             return ()
         # Each different package needs a different slot unless one already covers it.
         if len(pending) > room and sum(not (domains[p] & paid.get(p, 0)) for p in pending) > room:
+            return None
+        # The exact values of already fixed packages do not enter future decisions:
+        # every effect of each choice, including its reverse constraints, is in the
+        # residual masks. A variable still present but unable to stay is pending.
+        # Keep this cache local: another goal or paid-slot set changes the problem.
+        residual = (room, tuple((q, mask) for q, mask in domains.items()
+                                if q in pending or mask & self.stay[q]))
+        if residual in failed:
             return None
         p = min(pending, key=lambda q: (domains[q].bit_count(), q))
         choices = domains[p] if room else domains[p] & paid.get(p, 0)
@@ -162,10 +184,46 @@ class Inventory:
             seen.add(signature)
             reduced, forced = domains.copy(), pending.copy()
             if self._fix(reduced, forced, p, release):
-                tail = self._search(reduced, forced, room - cost, paid)
+                tail = self._search(reduced, forced, room - cost, paid, failed)
                 if tail is not None:
                     return ((p, release),) + tail
+        if len(failed) < 4096:  # bound memory, not feasibility search
+            failed.add(residual)
         return None
+
+    def complete(self):
+        """Cheap certificate that all potentially closable goals can be met together
+        without opening anything. Share it across days, scores and deployment rosters.
+        An empty tuple is a valid solution; False means we need the ranked search.
+        """
+        if self._complete is None:
+            selected = {}
+            for p in self.goals:
+                if p in selected:
+                    continue
+                bundle = self.proposal(p)
+                if not bundle:
+                    continue
+                for q, release in bundle:
+                    if release.affecting or selected.setdefault(q, release) is not release:
+                        self._complete = False
+                        return False
+            if self.extend(self.domains, selected.items()) is None:
+                self._complete = False
+            else:
+                self._complete = tuple((q, r, is_plain(q)) for q, r in selected.items())
+        return self._complete
+
+    def proposals_by_bundle(self):
+        if self._bundles is None:
+            distinct = {}
+            for p in self.goals:
+                proposal = self.proposal(p)
+                if proposal:
+                    bundle = tuple(sorted(proposal))
+                    distinct[bundle] = any(is_plain(q) for q, _ in bundle)
+            self._bundles = tuple(distinct.items())
+        return self._bundles
 
     def proposal(self, p):
         if p not in self.proposals:
@@ -183,7 +241,7 @@ def _gain(deployment, bundle, day):
         for advisory in target.affecting:
             previous = held.get(advisory.id)
             gain -= advisory.weight * (OVERDUE_FACTOR if previous and day > previous.fix_by else 1)
-    return gain * deployment.criticality
+    return gain
 
 
 class Selection:
@@ -219,6 +277,33 @@ class Selection:
             if own is None:
                 self.paid[p] = self.paid.get(p, 0) | inventory.catalog.bit[release]
 
+    def fill_without_harm(self, deployments, catalog):
+        """Avoid a net increase in risk only if harmless upgrades can fill *all* spare
+        slots. No outgoing or restricting incoming edges at a target means it is safe
+        alongside every existing or proposed upgrade, even on an already broken graph.
+        """
+        extras = {}
+        for deployment, _ in deployments:
+            fixed = self.selected.get(deployment, {})
+            for p, running in deployment.packages.items():
+                if p in fixed or running.release.affecting:
+                    continue
+                safe = catalog.safe[p] & -(catalog.bit[running.release] << 1)
+                while safe:
+                    i = safe.bit_length() - 1
+                    safe ^= 1 << i
+                    release = catalog.versions[p][i]
+                    if catalog.links[release]:
+                        continue
+                    key = (p, release, deployment.id if is_plain(p) else None)
+                    if key not in self.groups and key not in extras:
+                        extras[key] = [deployment.id]
+                        if len(extras) == self.room:
+                            self.groups.update(extras)
+                            return True
+                        break
+        return False
+
     def finish(self, eligible):
         """With spare slots the ranked proposals are not a certificate of maximality.
 
@@ -226,7 +311,12 @@ class Selection:
         needs revisiting: any later legal completion plus the intervening moves of this one
         deployment would have been affordable and jointly legal now as well.
         """
+        exhausted = set()
         for deployment, inventory in eligible:
+            start = self.domains.get(deployment, inventory.domains)
+            signature = inventory, tuple(start.values())
+            if signature in exhausted:
+                continue
             for p in inventory.goals:
                 if not self.room:
                     return
@@ -236,6 +326,8 @@ class Selection:
                 bundle = inventory.find(before, p, self.room, self.paid)
                 if bundle:
                     self.add(deployment, inventory, bundle)
+            if self.domains.get(deployment, inventory.domains) is start:
+                exhausted.add(signature)
 
     def result(self):
         return [[p, r.version, sorted(ids)] for (p, r, _), ids in self.groups.items()]
@@ -247,40 +339,62 @@ class Inputs:
         self.inventories = {}
         self.deadlines = sorted({e.fix_by for d in fleet.deployments.values() for e in d.active()})
         self.cache = {}
+        self.interval = None
+        self.gains = {}
 
-    def inventory(self, deployment):
-        key = tuple(item.release for item in deployment.packages.values())
+    def inventory(self, deployment, fixed=()):
+        starts = self.catalog.start
+        key = tuple(starts[item.release] for item in deployment.packages.values())
+        if fixed and any(r.key <= starts[deployment.packages[p].release].key for p, r in fixed):
+            # A transferred plan may itself contain unnecessary moves inside a run. It must
+            # still be checked, using the true installed releases as its starting points.
+            key = tuple(item.release for item in deployment.packages.values())
         if key not in self.inventories:
-            self.inventories[key] = Inventory(self.catalog, deployment)
+            self.inventories[key] = Inventory(self.catalog, deployment.packages, key)
         return self.inventories[key]
 
     def plan(self, fleet, day, slots):
-        eligible = tuple((d, d.criticality) for d in fleet.deployments.values()
-                         if d.exposures and d.upgradable_on(day))
-        key = (slots, bisect_left(self.deadlines, day), eligible)
+        roster = tuple((d, d.criticality) for d in fleet.deployments.values() if d.upgradable_on(day))
+        interval = bisect_left(self.deadlines, day)
+        key = (slots, interval, roster)
         if key not in self.cache:
             if len(self.cache) >= 14:
                 self.cache.clear()
-            self.cache[key] = self._choose([(d, self.inventory(d)) for d, _ in eligible], day, slots)
+            if interval != self.interval:
+                self.interval = interval
+                self.gains.clear()
+            eligible = [(d, self.inventory(d)) for d, _ in roster if d.exposures]
+            self.cache[key] = self._choose(eligible, roster, day, slots)
         return self.cache[key]
 
     @staticmethod
-    def _choose(eligible, day, slots):
+    def _all_fit(eligible, slots):
+        groups = {}
+        for deployment, inventory in eligible:
+            complete = inventory.complete()
+            if complete is False:
+                return None
+            for p, release, own in complete:
+                key = p, release, deployment.id if own else None
+                groups.setdefault(key, []).append(deployment.id)
+            if len(groups) > slots:
+                return None
+        return [[p, r.version, sorted(ids)] for (p, r, _), ids in groups.items()]
+
+    def _choose(self, eligible, roster, day, slots):
+        perfect = Inputs._all_fit(eligible, slots)
+        if perfect is not None:
+            return perfect
         # Coalesce equal all-shareable bundles across deployments before ranking by risk/slot.
         groups = {}
         for deployment, inventory in eligible:
-            seen = set()
-            for p in inventory.goals:
-                proposal = inventory.proposal(p)
-                if proposal is None:
-                    continue
-                bundle = tuple(sorted(proposal))
-                if bundle in seen:
-                    continue
-                seen.add(bundle)
-                own = deployment.id if any(is_plain(q) for q, _ in bundle) else None
+            gains = self.gains.setdefault(deployment, {})
+            for bundle, plain in inventory.proposals_by_bundle():
+                if bundle not in gains:
+                    gains[bundle] = _gain(deployment, bundle, day)
+                own = deployment.id if plain else None
                 group = groups.setdefault((bundle, own), [0, []])
-                group[0] += _gain(deployment, bundle, day)
+                group[0] += gains[bundle] * deployment.criticality
                 group[1].append((deployment, inventory))
         # All denominators are 1..30, so an integer scale keeps comparisons exact.
         def priority(item):
@@ -289,7 +403,12 @@ class Inputs:
 
         ranked = sorted(groups.items(), key=priority)
         selection = Selection(slots)
-        for (bundle, _), (_, members) in ranked:
+        tried_fill = False
+        for (bundle, _), (gain, members) in ranked:
+            if gain < 0 and not tried_fill:
+                if selection.fill_without_harm(roster, self.catalog):
+                    return selection.result()
+                tried_fill = True
             for deployment, inventory in members:
                 selection.add(deployment, inventory, bundle)
             if not selection.room:
@@ -312,11 +431,17 @@ def legal(fleet, day, room, targets):
         for p, release in changes:
             if not is_plain(p):
                 paid[p] = paid.get(p, 0) | compiled.catalog.bit[release]
+    checked = set()
     for deployment in fleet.deployments.values():
         if not deployment.upgradable_on(day):
             continue
-        inventory = compiled.inventory(deployment)
-        domains = inventory.extend(inventory.domains, targets.get(deployment, ()))
+        fixed = tuple(targets.get(deployment, ()))
+        inventory = compiled.inventory(deployment, fixed)
+        signature = inventory, fixed
+        if signature in checked:
+            continue
+        checked.add(signature)
+        domains = inventory.extend(inventory.domains, fixed)
         if domains is None:
             return False
         if room and any(inventory.find(domains, p, room, paid) for p in inventory.goals):
