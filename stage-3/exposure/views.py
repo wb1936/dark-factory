@@ -43,7 +43,8 @@ def exposure_view(deployment, exposure, day):
             "version": deployment.packages[advisory.package_id].version,
             "via": deployment.via(advisory.package_id),
             "opened_day": exposure.opened_day, "fix_by": exposure.fix_by,
-            "exploited": advisory.exploited_day is not None, "overdue": day > exposure.fix_by}
+            "exploited": advisory.exploited_day is not None and advisory.exploited_day <= day,
+            "overdue": day > exposure.fix_by}
 
 
 def _changed_token(fleet, change):

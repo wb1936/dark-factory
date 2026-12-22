@@ -121,8 +121,19 @@ def post_plan(state, caller, _, body):
 # Reads ----------------------------------------------------------------------------------------
 # Each takes the state, the caller, the id in the path and the query, and returns JSON text.
 
+def read_day(state, query):
+    if "as_of" not in query:
+        return state.fleet.day
+    text = query["as_of"]
+    if re.fullmatch("[0-9]+", text):
+        digits = text.lstrip("0") or "0"
+        if len(digits) <= 4000 and state.history_floor <= int(digits) <= state.fleet.day:
+            return int(digits)
+    raise Invalid("as_of must be an integer within the available history")
+
+
 def get_deployment(state, caller, deployment_id, query):
-    return deployment_text(state.fleet.deployments[deployment_id])
+    return deployment_text(state.fleet.deployments[deployment_id].at(read_day(state, query)))
 
 
 def get_advisory(state, caller, advisory_id, query):
@@ -130,7 +141,7 @@ def get_advisory(state, caller, advisory_id, query):
 
 
 def get_summary(state, caller, _, query):
-    return to_json(state.fleet.summary())
+    return to_json(state.fleet.summary(read_day(state, query)))
 
 
 def get_exposures(state, caller, _, query):
@@ -152,8 +163,9 @@ def get_exposures(state, caller, _, query):
         after = tuple(query["after"].split("/"))
         if len(after) != 2 or not all(map(validation.IDENTIFIER.fullmatch, after)):
             raise Invalid("after must be <deployment_id>/<advisory_id>")
-    page, has_more = fleet.exposures_page(visible, ecosystem, after, limit)
-    return to_json({"exposures": [exposure_view(deployment, exposure, fleet.day)
+    day = read_day(state, query)
+    page, has_more = fleet.exposures_page(visible, ecosystem, after, limit, day)
+    return to_json({"exposures": [exposure_view(deployment, exposure, day)
                                   for deployment, exposure in page],
                     "has_more": has_more})
 

@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 
-from . import validation
+from . import bundles, validation
 from .fleet import is_plain
 from .journal import FORMAT
 from .refusals import Invalid
@@ -75,7 +75,7 @@ def _plan(fleet, args):
     """Check rules 3 and 4, without running the planning policy during replay."""
     day, slots, upgrades = args['day'], args['slots'], args['upgrades']
     _require(day not in fleet.planned_days and type(upgrades) is list)
-    upgraded, shared = set(), set()
+    upgraded, shared, targets = set(), set(), {}
     for id, version, deployments in upgrades:  # one item for each slot
         target = fleet.packages[id].find(version)
         _require(target.version == version and not target.yanked)
@@ -90,8 +90,12 @@ def _plan(fleet, args):
             _require(deployment.upgradable_on(day) and (deployment_id, id) not in upgraded)
             _require(target.key > deployment.packages[id].release.key)
             upgraded.add((deployment_id, id))
+            if fleet.has_requirements:
+                targets.setdefault(deployment, []).append((id, target))
     _require(len(upgrades) <= slots)
-    if len(upgrades) < slots:
+    if fleet.has_requirements:
+        _require(bundles.legal(fleet, day, slots - len(upgrades), targets))
+    elif len(upgrades) < slots:
         checked = set()
         for deployment in fleet.deployments.values():
             if not deployment.upgradable_on(day):

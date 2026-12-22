@@ -5,6 +5,7 @@ state changes, they never refuse (callers check first), and they depend on nothi
 arguments, so replaying the same calls rebuilds the same fleet.
 """
 from bisect import bisect_left, bisect_right, insort
+from itertools import chain
 from operator import attrgetter, itemgetter
 
 from .versions import order_key
@@ -152,22 +153,23 @@ class Exposure:
         self.fix_by = opened_day + advisory.days_to_fix
 
 
-class Deployment:
-    __slots__ = ("id", "team_id", "criticality", "windows", "freezes", "packages",
-                 "last_scan_day", "exposures", "_tally", "_tally_day", "_via")
+class Snapshot:
+    """Read-only deployment fields for an interval of days. Package names and the exposure
+    list are frozen here, but immutable Running and Exposure objects can be shared across days.
+    Exploitation is derived from the advisory timestamp at read time, never its current weight.
+    """
+    __slots__ = ("id", "team_id", "criticality", "windows", "packages", "last_scan_day",
+                 "_active", "_tally", "_tally_day", "_via")
 
     def __init__(self, id, team_id, criticality, windows):
         self.id = id
         self.team_id = team_id
         self.criticality = criticality
         self.windows = windows
-        self.freezes = []  # [(first day, last day)]
-        self.packages = {}  # package id -> Running, in the order of the ids
+        self.packages = {}
         self.last_scan_day = None
-        self.exposures = {}  # package id -> {advisory id: Exposure}, if it has any
-        self._tally = None
-        self._tally_day = None
-        self._via = None
+        self._active = ()
+        self._tally = self._tally_day = self._via = None
 
     def via(self, package):
         """Sorted distinct roots reaching this package, even through unmet requirements.
@@ -194,37 +196,69 @@ class Deployment:
             self._via = paths
         return self._via[package]
 
+    def active(self):
+        return self._active
+
+    def open_exposures(self):
+        """[(advisory id, Exposure)] in advisory order."""
+        return sorted(((e.advisory.id, e) for e in self.active()), key=itemgetter(0))
+
+    def tally(self, day):
+        """(open, overdue, exploited, risk) of the open exposures on `day`."""
+        if self._tally is None or self._tally_day != day:
+            active = self.active()
+            overdue = exploited = risk = 0
+            for exposure in active:
+                advisory = exposure.advisory
+                weight = advisory.severity
+                if advisory.exploited_day is not None and advisory.exploited_day <= day:
+                    exploited += 1
+                    weight *= EXPLOITED_FACTOR
+                if day > exposure.fix_by:
+                    overdue += 1
+                    weight *= OVERDUE_FACTOR
+                risk += weight
+            self._tally = (len(active), overdue, exploited, risk * self.criticality)
+            self._tally_day = day
+        return self._tally
+
+
+class Deployment(Snapshot):
+    __slots__ = ("freezes", "exposures", "_history")
+
+    def __init__(self, id, team_id, criticality, windows):
+        super().__init__(id, team_id, criticality, windows)
+        self.freezes = []  # [(first day, last day)]
+        self.exposures = {}  # package id -> {advisory id: Exposure}, if it has any
+        self._history = []  # (exclusive end day, snapshot), sparse and increasing
+
     def upgradable_on(self, day):
         """Whether the plan for `day` may upgrade it."""
         return day % 7 in self.windows and not any(
             first <= day <= last for first, last in self.freezes)
 
-    def open_exposures(self):
-        """[(advisory id, Exposure)] in advisory order."""
-        return sorted((item for held in self.exposures.values() for item in held.items()),
-                      key=itemgetter(0))
+    def active(self):
+        if self._active is None:
+            self._active = tuple(chain.from_iterable(group.values() for group in self.exposures.values()))
+        return self._active
 
     def touch(self):
-        """Forget the cached tally after a change to anything it counts."""
-        self._tally = None
+        self._tally = self._active = None
 
-    def tally(self, day):
-        """(open, overdue, exploited, risk) of the open exposures on `day`."""
-        if self._tally is None or self._tally_day != day:
-            count = overdue = exploited = risk = 0
-            for held in self.exposures.values():
-                count += len(held)
-                for exposure in held.values():
-                    weight = exposure.advisory.weight
-                    if exposure.advisory.exploited_day is not None:
-                        exploited += 1
-                    if day > exposure.fix_by:
-                        overdue += 1
-                        weight *= OVERDUE_FACTOR
-                    risk += weight
-            self._tally = (count, overdue, exploited, risk * self.criticality)
-            self._tally_day = day
-        return self._tally
+    def changing(self, day):
+        """Save the preceding view only on the first mutation of a new day. A second scan
+        on the same day changes the live result, never a previously visible day's answer."""
+        if day and (not self._history or self._history[-1][0] < day):
+            before = Snapshot(self.id, self.team_id, self.criticality, self.windows)
+            before.last_scan_day = self.last_scan_day
+            before.packages = self.packages.copy()
+            before._active = self.active()
+            self._history.append((day, before))
+
+    def at(self, day):
+        if not self._history or day >= self._history[-1][0]:
+            return self
+        return self._history[bisect_right(self._history, day, key=itemgetter(0))][1]
 
 
 class Fleet:
@@ -238,6 +272,8 @@ class Fleet:
         self.plan_inputs = None  # planner snapshot; invalidated by inventory or feed changes
         self.planned_days = set()
         self.has_requirements = False
+        self.keep_history = True
+        self._latest_open = {}  # coalesce simultaneous openings across deployments
 
     # Changes ------------------------------------------------------------------------------
 
@@ -269,6 +305,12 @@ class Fleet:
         self.plan_inputs = None
         self._package(ecosystem, package).yank(self.find_release(ecosystem, package, version))
 
+    def _opening(self, advisory, day):
+        exposure = self._latest_open.get(advisory)
+        if exposure is None or exposure.opened_day != day:
+            exposure = self._latest_open[advisory] = Exposure(advisory, day)
+        return exposure
+
     def publish(self, day, advisory_id, ecosystem, package, ranges, severity, likelihood):
         self.advance(day)
         self.plan_inputs = None
@@ -278,8 +320,10 @@ class Fleet:
         for deployment in self.deployments.values():
             running = deployment.packages.get(advisory.package_id)
             if running is not None and advisory.contains(running.release):
+                if self.keep_history:
+                    deployment.changing(day)
                 held = deployment.exposures.setdefault(advisory.package_id, {})
-                held[advisory_id] = Exposure(advisory, day)
+                held[advisory_id] = self._opening(advisory, day)
                 deployment.touch()
 
     def flag_exploited(self, day, advisory_id):
@@ -297,6 +341,8 @@ class Fleet:
         that holds before and after stays open."""
         self.advance(day)
         deployment = self.deployments[deployment_id]
+        if self.keep_history:
+            deployment.changing(day)
         if changed or gone:
             self.plan_inputs = None
             deployment._via = None
@@ -309,16 +355,19 @@ class Fleet:
             before = deployment.exposures.pop(id, {})
             if running.release.affecting:
                 deployment.exposures[id] = {
-                    advisory.id: before.get(advisory.id) or Exposure(advisory, day)
+                    advisory.id: before.get(advisory.id) or self._opening(advisory, day)
                     for advisory in running.release.affecting}
         if len(deployment.packages) > known:
             deployment.packages = dict(sorted(deployment.packages.items()))
         deployment.last_scan_day = day
-        deployment.touch()
+        if changed or gone:
+            deployment.touch()
 
     def change(self, day, deployment_id, criticality=None, windows=None):
         self.advance(day)
         deployment = self.deployments[deployment_id]
+        if self.keep_history:
+            deployment.changing(day)
         if criticality is not None:
             deployment.criticality = criticality
         if windows is not None:
@@ -341,16 +390,16 @@ class Fleet:
         found = self.packages.get(package_id(ecosystem, package))
         return found and found.find(version)
 
-    def summary(self):
+    def summary(self, day):
         totals = [0, 0, 0, 0]
         for deployment in self.deployments.values():
-            for i, value in enumerate(deployment.tally(self.day)):
+            for i, value in enumerate(deployment.at(day).tally(day)):
                 totals[i] += value
         open_exposures, overdue, exploited, risk = totals
-        return {"day": self.day, "open_exposures": open_exposures, "overdue": overdue,
+        return {"day": day, "open_exposures": open_exposures, "overdue": overdue,
                 "exploited_open": exploited, "risk": risk}
 
-    def exposures_page(self, visible, ecosystem, after, limit):
+    def exposures_page(self, visible, ecosystem, after, limit, day):
         """Up to `limit` open exposures of the deployments `visible` accepts, in one ecosystem
         or (None) in all, in (deployment, advisory) order from just past `after`, and whether
         more follow."""
@@ -359,8 +408,9 @@ class Fleet:
         start = bisect_left(self.deployment_order, after_deployment)
         for deployment_id in self.deployment_order[start:]:
             deployment = self.deployments[deployment_id]
-            if not deployment.exposures or not visible(deployment):
+            if not visible(deployment):
                 continue
+            deployment = deployment.at(day)
             for advisory_id, exposure in deployment.open_exposures():
                 if deployment_id == after_deployment and advisory_id <= after_advisory:
                     continue

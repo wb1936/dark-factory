@@ -109,6 +109,8 @@ class State:
             if self.stage == 2:
                 self.history_floor = self.fleet.day
             self.stage = arguments["number"]
+            # Stage 2 will set the floor at its end; its intermediate snapshots are not read.
+            self.fleet.keep_history = self.stage != 2
         elif name == "reset":
             self._reset(**arguments)
         elif name == "give_token":

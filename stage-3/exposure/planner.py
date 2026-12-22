@@ -14,6 +14,7 @@ group, because an upgrade saves the same for each of them per unit of criticalit
 """
 from heapq import heapify, heappop, heappush, nsmallest
 
+from . import bundles
 from .fleet import OVERDUE_FACTOR, is_plain
 
 HORIZON = 14
@@ -335,6 +336,8 @@ def plan(fleet, day, slots):
     the one that saves the most first."""
     if not slots:
         return []
+    if fleet.has_requirements:
+        return bundles.inputs(fleet).plan(fleet, day, slots)
     if fleet.plan_inputs is None:
         fleet.plan_inputs = _Inputs(fleet)
     deployments = [d for d in fleet.deployments.values() if d.upgradable_on(day)]
