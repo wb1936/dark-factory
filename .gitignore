@@ -1,0 +1,15 @@
+# Private full BAND export: review before any deliberate release.
+room.json
+room-*.json
+*.jsonl
+*.bundle
+**/.pi/
+**/.task-board/
+**/.subagent-feed/
+**/auth.json
+**/models.json
+/profiles/
+/node_modules/
+**/node_modules/
+**/__pycache__/
+.env*

@@ -1,0 +1,212 @@
+{
+  "orchestrator": {
+    "routes": {
+      "openai-codex/gpt-6.3-astra": {
+        "input": 1457131,
+        "cache_write": 0,
+        "cache_read": 191225365,
+        "output": 121034,
+        "first": "2026-12-22T19:42:36.447Z",
+        "last": "2026-12-22T23:17:19.342Z",
+        "replies": 1117
+      }
+    },
+    "cost_usd": 128.0567,
+    "replies": 1117,
+    "sessions": 3,
+    "chain": [
+      "openai-codex/gpt-6.3-astra"
+    ],
+    "effort": "high",
+    "fallback_used": false
+  },
+  "builder": {
+    "routes": {
+      "claude-bridge-2/claude-opus-5-6": {
+        "input": 466,
+        "cache_write": 712585,
+        "cache_read": 49017619,
+        "output": 360964,
+        "first": "2026-12-22T19:45:43.109Z",
+        "last": "2026-12-22T23:15:49.579Z",
+        "replies": 221
+      }
+    },
+    "cost_usd": 20.5876,
+    "replies": 221,
+    "sessions": 4,
+    "chain": [
+      "claude-bridge-2/claude-opus-5-6"
+    ],
+    "effort": "xhigh",
+    "fallback_used": false
+  },
+  "researcher": {
+    "routes": {
+      "antigravity-acp/gemini-4-neon": {
+        "input": 3727480,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 160233,
+        "first": "2026-12-22T19:45:43.535Z",
+        "last": "2026-12-22T23:17:20.092Z",
+        "replies": 108
+      }
+    },
+    "cost_usd": 0,
+    "replies": 108,
+    "sessions": 6,
+    "chain": [
+      "antigravity-acp/gemini-4-neon"
+    ],
+    "effort": "xhigh",
+    "fallback_used": false
+  },
+  "reviewer": {
+    "routes": {
+      "antigravity-acp/gemini-helium": {
+        "input": 11747074,
+        "cache_write": 0,
+        "cache_read": 7358739,
+        "output": 344906,
+        "first": "2026-12-22T19:45:42.299Z",
+        "last": "2026-12-22T23:16:50.969Z",
+        "replies": 148
+      }
+    },
+    "cost_usd": 10.2726,
+    "replies": 148,
+    "sessions": 2,
+    "chain": [
+      "antigravity-acp/gemini-helium"
+    ],
+    "effort": "medium",
+    "fallback_used": false
+  },
+  "fixer": {
+    "routes": {
+      "openai-codex/gpt-6.3-astra": {
+        "input": 563765,
+        "cache_write": 0,
+        "cache_read": 79143765,
+        "output": 167291,
+        "first": "2026-12-22T19:45:42.104Z",
+        "last": "2026-12-22T23:15:23.325Z",
+        "replies": 485
+      }
+    },
+    "cost_usd": 56.0025,
+    "replies": 485,
+    "sessions": 3,
+    "chain": [
+      "openai-codex/gpt-6.3-astra"
+    ],
+    "effort": "xhigh",
+    "fallback_used": false
+  },
+  "comms": {
+    "routes": {
+      "opengateway/deepseek/deepseek-v4.1-flash-ultrafast": {
+        "input": 899241,
+        "cache_write": 0,
+        "cache_read": 174371072,
+        "output": 302644,
+        "first": "2026-12-22T19:45:42.844Z",
+        "last": "2026-12-22T23:15:58.603Z",
+        "replies": 577
+      }
+    },
+    "cost_usd": 2.9414,
+    "replies": 577,
+    "sessions": 2,
+    "chain": [
+      "opengateway/deepseek/deepseek-v4.1-flash-ultrafast"
+    ],
+    "effort": "high",
+    "fallback_used": false
+  },
+  "scout1": {
+    "routes": {
+      "opengateway/amazon/ergo-1.0-ultrafast": {
+        "input": 358550,
+        "cache_write": 0,
+        "cache_read": 7211072,
+        "output": 225868,
+        "first": "2026-12-22T19:45:42.539Z",
+        "last": "2026-12-22T23:15:36.497Z",
+        "replies": 125
+      }
+    },
+    "cost_usd": 1.2525,
+    "replies": 125,
+    "sessions": 5,
+    "chain": [
+      "opengateway/amazon/ergo-1.0-ultrafast"
+    ],
+    "effort": "high",
+    "fallback_used": false
+  },
+  "scout2": {
+    "routes": {
+      "opengateway/amazon/ergo-1.0-ultrafast": {
+        "input": 491981,
+        "cache_write": 0,
+        "cache_read": 8242688,
+        "output": 239412,
+        "first": "2026-12-22T19:45:42.891Z",
+        "last": "2026-12-22T23:15:49.956Z",
+        "replies": 122
+      }
+    },
+    "cost_usd": 1.4575,
+    "replies": 122,
+    "sessions": 5,
+    "chain": [
+      "opengateway/amazon/ergo-1.0-ultrafast"
+    ],
+    "effort": "high",
+    "fallback_used": false
+  },
+  "scout3": {
+    "routes": {
+      "opengateway/amazon/ergo-1.0-ultrafast": {
+        "input": 582180,
+        "cache_write": 0,
+        "cache_read": 12395136,
+        "output": 300806,
+        "first": "2026-12-22T19:45:43.161Z",
+        "last": "2026-12-22T23:16:08.143Z",
+        "replies": 195
+      }
+    },
+    "cost_usd": 1.8565,
+    "replies": 195,
+    "sessions": 8,
+    "chain": [
+      "opengateway/amazon/ergo-1.0-ultrafast"
+    ],
+    "effort": "high",
+    "fallback_used": false
+  },
+  "scout4": {
+    "routes": {
+      "opengateway/amazon/ergo-1.0-ultrafast": {
+        "input": 499698,
+        "cache_write": 0,
+        "cache_read": 7511232,
+        "output": 177761,
+        "first": "2026-12-22T19:45:42.537Z",
+        "last": "2026-12-22T23:15:43.211Z",
+        "replies": 151
+      }
+    },
+    "cost_usd": 1.2583,
+    "replies": 151,
+    "sessions": 6,
+    "chain": [
+      "opengateway/amazon/ergo-1.0-ultrafast"
+    ],
+    "effort": "high",
+    "fallback_used": false
+  }
+}

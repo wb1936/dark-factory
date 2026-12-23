@@ -1,0 +1,60 @@
+{
+  "workspace": "E:\\FoundryRunV10\\work",
+  "sessions": 44,
+  "models": {
+    "gpt-6.3-astra": {
+      "input": 2020896,
+      "cache_write": 0,
+      "cache_read": 270369130,
+      "output": 288325,
+      "first": "2026-12-22T19:42:36.447Z",
+      "last": "2026-12-22T23:17:19.342Z",
+      "sessions": 6
+    },
+    "claude-opus-5-6": {
+      "input": 466,
+      "cache_write": 712585,
+      "cache_read": 49017619,
+      "output": 360964,
+      "first": "2026-12-22T19:45:43.109Z",
+      "last": "2026-12-22T23:15:49.579Z",
+      "sessions": 4
+    },
+    "gemini-4-neon": {
+      "input": 3727480,
+      "cache_write": 0,
+      "cache_read": 0,
+      "output": 160233,
+      "first": "2026-12-22T19:45:43.535Z",
+      "last": "2026-12-22T23:17:20.092Z",
+      "sessions": 6
+    },
+    "gemini-helium": {
+      "input": 11747074,
+      "cache_write": 0,
+      "cache_read": 7358739,
+      "output": 344906,
+      "first": "2026-12-22T19:45:42.299Z",
+      "last": "2026-12-22T23:16:50.969Z",
+      "sessions": 2
+    },
+    "deepseek/deepseek-v4.1-flash-ultrafast": {
+      "input": 899241,
+      "cache_write": 0,
+      "cache_read": 174371072,
+      "output": 302644,
+      "first": "2026-12-22T19:45:42.844Z",
+      "last": "2026-12-22T23:15:58.603Z",
+      "sessions": 2
+    },
+    "amazon/ergo-1.0-ultrafast": {
+      "input": 1932409,
+      "cache_write": 0,
+      "cache_read": 35360128,
+      "output": 943847,
+      "first": "2026-12-22T19:45:42.537Z",
+      "last": "2026-12-22T23:16:08.143Z",
+      "sessions": 24
+    }
+  }
+}

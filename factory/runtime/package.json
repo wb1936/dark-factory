@@ -1,0 +1,14 @@
+{
+  "name": "foundry-private-acp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "BAND practice runtimes, separate from the desktop user's Pi installation",
+  "scripts": { "test": "node --test isolation.test.mjs" },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@openma/pi-acp": "0.1.9"
+  },
+  "devDependencies": {
+    "@agentclientprotocol/sdk": "1.9.0"
+  }
+}

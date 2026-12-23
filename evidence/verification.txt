@@ -1,0 +1,24 @@
+Export SHA-256 86893d3ccc72894d29fbc46b2db6f705d4ee7a2c8971fa74e782f915f44eced5
+8484 events, 449 texts
+One owner event: dd0a3162-de02-4b90-9559-942ca4b83405
+Direct reciprocal mentions: 9/9 peers
+19:45:41 S1A 8b75436d-1152-4e5b-b074-940cba28016e task + current spec
+19:57:49 S1B 4a96b40a-808b-4aeb-81e1-ea3ebf9b5d07 task + current spec
+20:23:16 S1C d1c70a2f-3bdc-42a5-a0bf-5ed721c96f98 task + current spec
+20:27:45 S1D 6937d43b-408a-49b9-a4f3-388197d37a71 task + current spec
+20:36:18 S1R1 3a4ee4e8-42fd-4b97-a305-2b1ef947c405 task + current spec
+20:55:51 S2A fc9abde2-5d67-47e6-83a8-94b2c58f5d60 task + current spec
+21:08:04 S2B 34fc962b-eebb-4b3e-9b96-22ada84b3f7e task + current spec
+21:15:00 S2C 5bdfc789-3800-4fc1-bea6-0c05294bff28 task + current spec
+21:34:20 S2D ed4d94d5-b27b-4c29-8fd5-7eee8f485408 task + current spec
+21:54:59 S3A da315b4b-e6dd-4352-afea-2eb85d54ad3c task + current spec
+22:03:34 S3B 665b7051-39b7-4bc0-ac6d-dbe8a9a398f3 task + current spec
+22:16:37 S3C 98139dc7-4ebc-4fb6-8105-aa6e92d1bcdf task + current spec
+22:31:37 S4A c5fc670b-83ec-4ae4-8e1b-c43e9a57c3bb task + current spec
+22:42:50 S4B d3d2b6ea-5b65-452e-aa4f-4ee878bb1bf9 task + current spec
+2026-12-22T20:54:28.431Z bc39757c-c32f-434f-ae4c-0cc390b81481 caeedd82abfeff16816c46309982e66d7cb83f13 8 passes, frozen tree matches
+2026-12-22T21:53:26.415Z 60b51fc8-8950-40dc-9d62-a8e1de5f4152 731f1224511d70103b2e636c4282814cb30306e7 20 passes, frozen tree matches
+2026-12-22T22:30:18.848Z fa19d091-b952-4374-9d16-2c6878a930dc 9d323a54eaad76bd14c5e32672a6f532fe50450b 26 passes, frozen tree matches
+2026-12-22T23:15:18.972Z 1fbeae17-08ed-4d28-9d9f-f1e79e64e9bc 742df86074b12c98515492abcd210a378d2270a5 32 passes, frozen tree matches
+Coordinator final report present
+12 original commits; changes confined to stage paths

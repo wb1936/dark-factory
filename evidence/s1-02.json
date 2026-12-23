@@ -1,0 +1,72 @@
+{
+  "revision": "caeedd82abfeff16816c46309982e66d7cb83f13",
+  "track": "exposure",
+  "stages": {
+    "1": "pass"
+  },
+  "highest_contiguous": 1,
+  "started_at": "2026-12-22T20:49:45.340280+00:00",
+  "finished_at": "2026-12-22T20:50:19.763411+00:00",
+  "schema_version": 2,
+  "run_id": "3029ce9ed4be43c18a74fb052aa506a6",
+  "mode": "isolated",
+  "provenance": "working-tree",
+  "state": "completed",
+  "pytest_args": [],
+  "suite_digest": "6d87deade81aa8c191050f20c16038370a1dc5d1200f06a41770664181594712",
+  "suite_digests": {
+    "1": "6d87deade81aa8c191050f20c16038370a1dc5d1200f06a41770664181594712"
+  },
+  "checks": {
+    "1": {
+      "collected": 8,
+      "passed": 8,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_1/test_sample.py": {
+          "passed": 8,
+          "total": 8
+        }
+      }
+    }
+  },
+  "implementation_stage": "1",
+  "overshoot": null,
+  "claimed_stage": "1",
+  "share": 1.0,
+  "upgrade_sources": {
+    "2": {
+      "folder": "E:\\FoundryRunV10\\work\\band-work\\result\\stage-1",
+      "revision": "caeedd82abfeff16816c46309982e66d7cb83f13"
+    }
+  },
+  "probe": {
+    "suite": "2",
+    "status": "fail",
+    "checks": {
+      "collected": 12,
+      "passed": 0,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_2/test_sample.py": {
+          "passed": 0,
+          "total": 12
+        }
+      }
+    }
+  }
+}

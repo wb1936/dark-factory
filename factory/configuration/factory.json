@@ -1,0 +1,120 @@
+{
+  "seats": {
+    "orchestrator": {
+      "handle": "orchestrator-v3",
+      "chain": [
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "effort": "high",
+      "role": "Drive progress, remove blockers, coordinate parallel work and accept verified results. Do not implement or verify your own work.",
+      "packages": []
+    },
+    "builder": {
+      "handle": "builder-v3",
+      "chain": [
+        "claude-bridge-2/claude-opus-5-6"
+      ],
+      "effort": "xhigh",
+      "role": "Own architecture, implementation, integration, frontend, packaging and startup instructions.",
+      "packages": [
+        "E:/FoundryRunV7/providers/runtime/claude-bridge-2"
+      ]
+    },
+    "researcher": {
+      "handle": "builder-v2",
+      "chain": [
+        "antigravity-acp/gemini-4-neon"
+      ],
+      "effort": "xhigh",
+      "role": "Research alternatives, measure bottlenecks and implement verified improvements without disturbing unrelated behavior.",
+      "packages": [
+        "~/.pi/agent/npm/node_modules/pi-antigravity-acp-provider"
+      ]
+    },
+    "reviewer": {
+      "handle": "reviewer-v3",
+      "chain": [
+        "antigravity-acp/gemini-helium"
+      ],
+      "effort": "medium",
+      "role": "Independently verify requirements, architecture and correctness. Collaborate with the Fixer; never edit the product.",
+      "packages": [
+        "~/.pi/agent/npm/node_modules/pi-antigravity-acp-provider"
+      ]
+    },
+    "fixer": {
+      "handle": "check-fixer-v2",
+      "chain": [
+        "openai-codex/gpt-6.3-astra"
+      ],
+      "effort": "xhigh",
+      "role": "Work directly with Reviewer to reproduce and repair findings, including algorithmic and performance problems.",
+      "packages": []
+    },
+    "comms": {
+      "handle": "check-comms-v2",
+      "chain": [
+        "opengateway/deepseek/deepseek-v4.1-flash-ultrafast"
+      ],
+      "effort": "high",
+      "role": "Manage the local feed and room-wide communication. Never act as owner or contact anyone outside the room.",
+      "packages": []
+    },
+    "scout1": {
+      "handle": "reviewer-v2",
+      "chain": [
+        "opengateway/amazon/ergo-1.0-ultrafast"
+      ],
+      "effort": "high",
+      "role": "On-call swarm worker 1: investigate one claimed question independently and report evidence; no product writes.",
+      "packages": []
+    },
+    "scout2": {
+      "handle": "comms",
+      "chain": [
+        "opengateway/amazon/ergo-1.0-ultrafast"
+      ],
+      "effort": "high",
+      "role": "On-call swarm worker 2: investigate one claimed question independently and report evidence; no product writes.",
+      "packages": []
+    },
+    "scout3": {
+      "handle": "fixer-v3",
+      "chain": ["opengateway/amazon/ergo-1.0-ultrafast"],
+      "effort": "high",
+      "role": "On-call swarm worker 3: investigate one claimed question independently and report evidence; no product writes.",
+      "packages": []
+    },
+    "scout4": {
+      "handle": "fixer",
+      "chain": ["opengateway/amazon/ergo-1.0-ultrafast"],
+      "effort": "high",
+      "role": "On-call swarm worker 4: investigate one claimed question independently and report evidence; no product writes.",
+      "packages": []
+    }
+  },
+  "antigravity": {
+    "permissions": "yolo",
+    "nativeWorkflows": false,
+    "disabledTools": [
+      "search_web",
+      "read_url_content",
+      "generate_image"
+    ]
+  },
+  "providerClones": [],
+  "commonPackages": [
+    "vendor/oppi",
+    "E:/SyncedProjects/Hackathons/dark-factory-2026/v10/supervisor.ts"
+  ],
+  "mandates": "E:/SyncedProjects/Hackathons/dark-factory-2026/v10/mandates",
+  "errorClassifier": "C:/SyncedProjects/Integrations/Plugins/Pi/pi-fallback-models/src/extension.ts",
+  "gitDir": "C:/Program Files/Git",
+  "extraPath": [
+    "~/AppData/Local/Programs/DockerDesktop/resources/bin"
+  ],
+  "claudeBridgeConfigs": [
+    "claude-bridge-2"
+  ],
+  "claudeCodeExecutable": "~/AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+}

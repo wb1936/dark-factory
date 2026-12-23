@@ -1,0 +1,120 @@
+{
+  "revision": "9d323a54eaad76bd14c5e32672a6f532fe50450b",
+  "track": "exposure",
+  "stages": {
+    "1": "pass",
+    "2": "pass",
+    "3": "pass"
+  },
+  "highest_contiguous": 3,
+  "started_at": "2026-12-22T22:23:12.912860+00:00",
+  "finished_at": "2026-12-22T22:25:20.954799+00:00",
+  "schema_version": 2,
+  "run_id": "1cd2baf0c5c0416a911f3a155302a5b9",
+  "mode": "isolated",
+  "provenance": "working-tree",
+  "state": "completed",
+  "pytest_args": [],
+  "suite_digest": "ac450a4a9d8d99657f46cbde9ca1412529a13eeb799fe7fe0a5b6d241d2aec29",
+  "suite_digests": {
+    "1": "6d87deade81aa8c191050f20c16038370a1dc5d1200f06a41770664181594712",
+    "2": "0a5deeb9b1872ed240f2a80b00033afd82c4f5e0357bb47d5440e77b2d7d6aad",
+    "3": "600ece7fe393c290f0c7077d1938092eb5297a4ede13f791e2c7459eac26e786"
+  },
+  "checks": {
+    "1": {
+      "collected": 8,
+      "passed": 8,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_1/test_sample.py": {
+          "passed": 8,
+          "total": 8
+        }
+      }
+    },
+    "2": {
+      "collected": 12,
+      "passed": 12,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_2/test_sample.py": {
+          "passed": 12,
+          "total": 12
+        }
+      }
+    },
+    "3": {
+      "collected": 6,
+      "passed": 6,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_3/test_sample.py": {
+          "passed": 6,
+          "total": 6
+        }
+      }
+    }
+  },
+  "implementation_stage": "3",
+  "overshoot": null,
+  "claimed_stage": "3",
+  "share": 1.0,
+  "upgrade_sources": {
+    "2": {
+      "folder": "E:\\FoundryRunV10\\work\\band-work\\result\\stage-1",
+      "revision": "9d323a54eaad76bd14c5e32672a6f532fe50450b"
+    },
+    "3": {
+      "folder": "E:\\FoundryRunV10\\work\\band-work\\result\\stage-2",
+      "revision": "9d323a54eaad76bd14c5e32672a6f532fe50450b"
+    },
+    "4": {
+      "folder": "E:\\FoundryRunV10\\work\\band-work\\result\\stage-3",
+      "revision": "9d323a54eaad76bd14c5e32672a6f532fe50450b"
+    }
+  },
+  "probe": {
+    "suite": "4",
+    "status": "fail",
+    "checks": {
+      "collected": 6,
+      "passed": 0,
+      "failed": 1,
+      "errors": 0,
+      "skipped": 0,
+      "deselected": 0,
+      "xfailed": 0,
+      "leaks": 0,
+      "fabrications": 0,
+      "economy": null,
+      "files": {
+        "stage_4/test_sample.py": {
+          "passed": 0,
+          "total": 6
+        }
+      }
+    }
+  }
+}
